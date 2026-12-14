@@ -10,14 +10,14 @@ from django.http import JsonResponse
 from django.shortcuts import render
 from django.views import View
 from django.shortcuts import redirect, get_object_or_404
-from .services import mark_attendance
+from .services import mark_attendance, mark_lab_attendance
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from accounts.views import AdminRequiredMixin
 from django.views.generic import TemplateView, ListView
 from django.views.decorators.http import require_POST
 from django.utils.decorators import method_decorator
-from .models import Attendance
+from .models import Attendance, Device
 from batches.models import Batch
 from .models import Holiday
 from .forms import OOForm,HolidayForm, HolidayCSVForm
@@ -321,3 +321,58 @@ class HolidayDeleteView(LoginRequiredMixin, AdminRequiredMixin, View):
         holiday.delete()
         messages.success(request, "Holiday deleted.")
         return redirect("attendance:holiday_admin")
+    
+
+
+class LabAttendanceView(View):
+    template_name = "attendance/lab_attendance.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name)
+
+    def post(self, request):
+        # Validate the device token (sent from localStorage via JS)
+        token = request.POST.get("device_token")
+        device = Device.objects.filter(token=token, is_active=True).first() if token else None
+        if device is None:
+            return JsonResponse({"success": False, "message": "This device is not registered for AI Lab."})
+
+        image_data = request.POST.get("image")
+        if not image_data:
+            return JsonResponse({"success": False, "message": "No image received."})
+        # ... same size check, holiday check, temp-file handling as AttendanceView ...
+
+        image_path = None
+        try:
+            header, encoded = image_data.split(",", 1)
+            image_bytes = base64.b64decode(encoded)
+            upload_dir = os.path.join(settings.MEDIA_ROOT, "attendance")
+            os.makedirs(upload_dir, exist_ok=True)
+            filename = f"{uuid.uuid4().hex}.png"
+            image_path = os.path.join(upload_dir, filename)
+            with open(image_path, "wb") as f:
+                f.write(image_bytes)
+
+            result = mark_lab_attendance(image_path, device=device)
+
+            if result["success"]:
+                return JsonResponse({
+                    "success": True,
+                    "action": result["action"],          # check_in / check_out
+                    "student": str(result["student"]),
+                    "message": result["message"],
+                    "duration": result.get("duration"),
+                })
+            return JsonResponse(result)
+        except Exception as e:
+            return JsonResponse({"success": False, "message": str(e)})
+        finally:
+            if image_path and os.path.exists(image_path):
+                os.remove(image_path)
+
+
+class LabSetupView(View):
+    """One-time: opening /lab/setup/<token>/ provisions this iPad (stores token in localStorage)."""
+    def get(self, request, token):
+        device = get_object_or_404(Device, token=token, is_active=True)
+        return render(request, "attendance/lab_setup.html", {"token": token, "device": device})

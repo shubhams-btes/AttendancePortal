@@ -6,7 +6,9 @@ from .views import (
     OODeleteView,
     HolidayAdminListView,
     HolidayAdminView, 
-    HolidayDeleteView
+    HolidayDeleteView,
+    LabAttendanceView,
+    LabSetupView
 )
 
 app_name = "attendance"
@@ -23,5 +25,6 @@ urlpatterns = [
     path("holiday_list/", HolidayAdminListView.as_view(), name="holiday_admin_list"),
     path("holidays/", HolidayAdminView.as_view(), name="holiday_admin"),
     path("holidays/<int:pk>/delete/", HolidayDeleteView.as_view(), name="holiday_delete"),
-
+    path("lab/", LabAttendanceView.as_view(), name="lab_attendance"),
+    path("lab/setup/<str:token>/", LabSetupView.as_view(), name="lab_setup"),
 ]

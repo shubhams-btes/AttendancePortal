@@ -1,0 +1,106 @@
+{% extends "accounts/base.html" %}
+{% block title %}Monthly Lab Report{% endblock %}
+{% block page_title %}AI Lab — Monthly Report{% endblock %}
+
+{% block content %}
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label">Month</label>
+                <select name="month" class="form-select">
+                    {% for m in months %}
+                        <option value="{{ m.value }}" {% if m.value == month %}selected{% endif %}>{{ m.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Year</label>
+                <input type="number" name="year" value="{{ year }}" class="form-control">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Batch</label>
+                <select name="batch" class="form-select">
+                    <option value="">All Batches</option>
+                    {% for b in batches %}
+                        <option value="{{ b.id }}" {% if selected_batch == b.id|stringformat:"s" %}selected{% endif %}>{{ b.batch_code }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-primary w-100">View</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Summary cards -->
+<div class="row mb-4">
+    <div class="col-md-6">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h3 class="mb-0">{{ total_students }}</h3>
+                <small class="text-muted">Students Used the Lab</small>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h3 class="mb-0">{{ grand_total_time }}</h3>
+                <small class="text-muted">Total Lab Hours</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Leaderboard table (ranked by total time) -->
+<div class="card shadow-sm">
+    <div class="card-header">
+        <h5 class="mb-0">Lab Usage — Ranked by Hours</h5>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover mb-0">
+            <thead class="table-dark">
+                <tr>
+                    <th>Rank</th>
+                    <th>Student</th>
+                    <th>Batch</th>
+                    <th>Sessions</th>
+                    <th>Total Time</th>
+                    <th>Avg Session</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in report %}
+                <tr>
+                    <td>
+                        {% if forloop.counter == 1 %}🥇
+                        {% elif forloop.counter == 2 %}🥈
+                        {% elif forloop.counter == 3 %}🥉
+                        {% else %}{{ forloop.counter }}{% endif %}
+                    </td>
+                    <td>{{ row.student.first_name }} {{ row.student.last_name }}</td>
+                    <td>{{ row.student.batch.batch_code }}</td>
+                    <td>
+                        {{ row.sessions }}
+                        {% if row.open %}<small class="text-muted">({{ row.open }} open)</small>{% endif %}
+                    </td>
+                    <td><strong>{{ row.total_time }}</strong></td>
+                    <td>{{ row.avg_time }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="text-center text-muted py-4">
+                        No lab usage recorded for this month.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}

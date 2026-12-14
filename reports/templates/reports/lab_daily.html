@@ -1,0 +1,104 @@
+{% extends "accounts/base.html" %}
+{% block title %}Daily Lab Report{% endblock %}
+{% block page_title %}AI Lab — Daily Report{% endblock %}
+
+{% block content %}
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <form method="get" class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label">Date</label>
+                <input type="date" name="date" value="{{ selected_date|date:'Y-m-d' }}" class="form-control">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Batch</label>
+                <select name="batch" class="form-select">
+                    <option value="">All Batches</option>
+                    {% for b in batches %}
+                        <option value="{{ b.id }}" {% if selected_batch == b.id|stringformat:"s" %}selected{% endif %}>{{ b.batch_code }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-primary w-100">View</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Summary cards -->
+<div class="row mb-4">
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h3 class="mb-0">{{ total_sessions }}</h3>
+                <small class="text-muted">Lab Sessions</small>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h3 class="mb-0">{{ total_time }}</h3>
+                <small class="text-muted">Total Lab Time</small>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card text-center shadow-sm">
+            <div class="card-body">
+                <h3 class="mb-0">{{ open_count }}</h3>
+                <small class="text-muted">Still In Lab</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Table -->
+<div class="card shadow-sm">
+    <div class="card-header">
+        <h5 class="mb-0">Lab Usage on {{ selected_date|date:"d M Y" }}</h5>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover mb-0">
+            <thead class="table-dark">
+                <tr>
+                    <th>#</th>
+                    <th>Student</th>
+                    <th>Batch</th>
+                    <th>Check In</th>
+                    <th>Check Out</th>
+                    <th>Duration</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td>{{ forloop.counter }}</td>
+                    <td>{{ row.student.first_name }} {{ row.student.last_name }}</td>
+                    <td>{{ row.student.batch.batch_code }}</td>
+                    <td>{{ row.check_in|time:"g:i A" }}</td>
+                    <td>
+                        {% if row.in_progress %}
+                            <span class="badge bg-warning text-dark">In Progress</span>
+                        {% else %}
+                            {{ row.check_out|time:"g:i A" }}
+                        {% endif %}
+                    </td>
+                    <td>{{ row.duration }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="text-center text-muted py-4">
+                        No lab usage recorded for this date.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% endblock %}

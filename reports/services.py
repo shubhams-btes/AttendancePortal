@@ -100,3 +100,14 @@ def build_monthly_workbook(report, total_days, year, month):
         ws.cell(row=r_idx, column=base + 3, value=row["percentage"])
 
     return wb
+
+def format_minutes(minutes):
+    """135 → '2h 15m', 45 → '45m', None → '—'."""
+    if minutes is None:
+        return "—"
+    h, m = divmod(int(minutes), 60)
+    if h and m:
+        return f"{h}h {m}m"
+    if h:
+        return f"{h}h"
+    return f"{m}m"

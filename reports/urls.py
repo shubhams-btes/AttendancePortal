@@ -1,12 +1,15 @@
 from django.urls import path
 
 from .views import (
+    LabMonthlyReportView,
     ReportsHomeView,
     DailyAttendanceView,
     MonthlyAttendanceView,
     BatchAttendanceView,
     StudentHistoryView,
-    ExportMonthlyAttendanceView
+    ExportMonthlyAttendanceView,
+    LabDailyReportView,
+    LabMonthlyReportView
 )
 
 app_name = "reports"
@@ -43,5 +46,6 @@ urlpatterns = [
         name="student",
     ),
     path("monthly/export/", ExportMonthlyAttendanceView.as_view(), name="monthly_export"),
-
+    path("lab/daily/", LabDailyReportView.as_view(), name="lab_daily"),
+    path("lab/monthly/", LabMonthlyReportView.as_view(), name="lab_monthly"),
 ]

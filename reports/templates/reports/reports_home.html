@@ -10,138 +10,82 @@ Reports
 
 {% block content %}
 
+<!-- ===================== CLASS ATTENDANCE REPORTS ===================== -->
+<h5 class="mb-3 text-muted">Class Attendance</h5>
+
 <div class="row g-4">
 
     <div class="col-md-6 col-xl-3">
-
         <div class="card shadow-sm h-100">
-
             <div class="card-body text-center">
-
                 <i class="bi bi-calendar-day display-4 text-primary"></i>
-
-                <h5 class="mt-3">
-
-                    Daily Attendance
-
-                </h5>
-
-                <p class="text-muted">
-
-                    View attendance for a selected day.
-
-                </p>
-
-                <a href="{% url 'reports:daily' %}"
-                   class="btn btn-primary">
-
-                    Open
-
-                </a>
-
+                <h5 class="mt-3">Daily Attendance</h5>
+                <p class="text-muted">View attendance for a selected day.</p>
+                <a href="{% url 'reports:daily' %}" class="btn btn-primary">Open</a>
             </div>
-
         </div>
-
     </div>
 
     <div class="col-md-6 col-xl-3">
-
         <div class="card shadow-sm h-100">
-
             <div class="card-body text-center">
-
                 <i class="bi bi-calendar3 display-4 text-success"></i>
-
-                <h5 class="mt-3">
-
-                    Monthly Attendance
-
-                </h5>
-
-                <p class="text-muted">
-
-                    Monthly attendance register.
-
-                </p>
-
-                <a href="{% url 'reports:monthly' %}"
-                   class="btn btn-success">
-
-                    Open
-
-                </a>
-
+                <h5 class="mt-3">Monthly Attendance</h5>
+                <p class="text-muted">Monthly attendance register.</p>
+                <a href="{% url 'reports:monthly' %}" class="btn btn-success">Open</a>
             </div>
-
         </div>
-
     </div>
 
     <div class="col-md-6 col-xl-3">
-
         <div class="card shadow-sm h-100">
-
             <div class="card-body text-center">
-
                 <i class="bi bi-people-fill display-4 text-warning"></i>
-
-                <h5 class="mt-3">
-
-                    Batch Attendance
-
-                </h5>
-
-                <p class="text-muted">
-
-                    Attendance report batch-wise.
-
-                </p>
-
-                <a href="{% url 'reports:batch' %}"
-                   class="btn btn-warning">
-
-                    Open
-
-                </a>
-
+                <h5 class="mt-3">Batch Attendance</h5>
+                <p class="text-muted">Attendance report batch-wise.</p>
+                <a href="{% url 'reports:batch' %}" class="btn btn-warning">Open</a>
             </div>
-
         </div>
-
     </div>
 
     <div class="col-md-6 col-xl-3">
-
         <div class="card shadow-sm h-100">
-
             <div class="card-body text-center">
-
                 <i class="bi bi-person-lines-fill display-4 text-danger"></i>
-
-                <h5 class="mt-3">
-
-                    Student History
-
-                </h5>
-
-                <p class="text-muted">
-
-                    Complete attendance history of a student.
-
-                </p>
-
-                <a href="{% url 'reports:student' %}"
-                   class="btn btn-danger">
-
-                    Open
-
-                </a>
-
+                <h5 class="mt-3">Student History</h5>
+                <p class="text-muted">Complete attendance history of a student.</p>
+                <a href="{% url 'reports:student' %}" class="btn btn-danger">Open</a>
             </div>
-
         </div>
+    </div>
 
+</div>
+
+<!-- ===================== AI LAB REPORTS ===================== -->
+<h5 class="mb-3 mt-5 text-muted">AI Lab</h5>
+
+<div class="row g-4">
+
+    <div class="col-md-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body text-center">
+                <i class="bi bi-cpu display-4 text-info"></i>
+                <h5 class="mt-3">Daily Lab Usage</h5>
+                <p class="text-muted">Lab check-in/out and hours for a day.</p>
+                <a href="{% url 'reports:lab_daily' %}" class="btn btn-info text-white">Open</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body text-center">
+                <i class="bi bi-trophy-fill display-4 text-warning"></i>
+                <h5 class="mt-3">Monthly Lab Hours</h5>
+                <p class="text-muted">Per-student hours, ranked by usage.</p>
+                <a href="{% url 'reports:lab_monthly' %}" class="btn btn-warning">Open</a>
+            </div>
+        </div>
     </div>
 
 </div>
@@ -151,75 +95,30 @@ Reports
 <div class="row g-4">
 
     <div class="col-md-4">
-
         <div class="card border-start border-4 border-primary shadow-sm">
-
             <div class="card-body">
-
-                <h5>
-
-                    Attendance Summary
-
-                </h5>
-
-                <p class="text-muted mb-0">
-
-                    Coming Soon
-
-                </p>
-
+                <h5>Attendance Summary</h5>
+                <p class="text-muted mb-0">Coming Soon</p>
             </div>
-
         </div>
-
     </div>
 
     <div class="col-md-4">
-
         <div class="card border-start border-4 border-success shadow-sm">
-
             <div class="card-body">
-
-                <h5>
-
-                    Excel Export
-
-                </h5>
-
-                <p class="text-muted mb-0">
-
-                    Coming Soon
-
-                </p>
-
+                <h5>Excel Export</h5>
+                <p class="text-muted mb-0">Coming Soon</p>
             </div>
-
         </div>
-
     </div>
 
     <div class="col-md-4">
-
         <div class="card border-start border-4 border-danger shadow-sm">
-
             <div class="card-body">
-
-                <h5>
-
-                    PDF Export
-
-                </h5>
-
-                <p class="text-muted mb-0">
-
-                    Coming Soon
-
-                </p>
-
+                <h5>PDF Export</h5>
+                <p class="text-muted mb-0">Coming Soon</p>
             </div>
-
         </div>
-
     </div>
 
 </div>

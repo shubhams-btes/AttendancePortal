@@ -71,3 +71,63 @@ def mark_attendance(image_path):
         "student": student,
         "attendance": attendance,
     }
+    
+def mark_lab_attendance(image_path, device=None):
+    """Lab scan: first scan = check in, second = check out. One session/day."""
+    result = recognize_face(image_path)
+    if not result["success"]:
+        return result
+
+    student = result["student"]
+    confidence = result["confidence"]
+
+    if student.status != Student.Status.ACTIVE:
+        return {"success": False, "message": "Student is not active."}
+
+    today = date.today()
+
+    if is_holiday(today, student.batch):
+        return {"success": False, "message": "AI Lab is closed today (holiday / OO)."}
+
+    if student.batch.effective_status != Batch.Status.ACTIVE:
+        return {"success": False, "message": "Lab attendance is not open for this batch."}
+
+    from .models import LabAttendance   # adjust import to where you put it
+
+    existing = LabAttendance.objects.filter(student=student, attendance_date=today).first()
+
+    if existing is None:
+        # First scan → CHECK IN
+        try:
+            lab = LabAttendance.objects.create(
+                student=student,
+                attendance_date=today,
+                check_in_time=timezone.localtime().time(),
+                device=device,
+            )
+        except IntegrityError:
+            return {"success": False, "message": "Lab session already active."}
+        return {
+            "success": True,
+            "action": "check_in",
+            "message": f"Checked in to AI Lab.",
+            "student": student,
+            "confidence": confidence,
+        }
+
+    elif existing.check_out_time is None:
+        # Second scan → CHECK OUT
+        existing.check_out_time = timezone.localtime().time()
+        existing.save(update_fields=["check_out_time"])
+        return {
+            "success": True,
+            "action": "check_out",
+            "message": f"Checked out. Lab time: {existing.duration_minutes} min.",
+            "student": student,
+            "confidence": confidence,
+            "duration": existing.duration_minutes,
+        }
+
+    else:
+        # Already checked out today → done (one session/day)
+        return {"success": False, "message": "Your AI Lab session for today is already complete."}

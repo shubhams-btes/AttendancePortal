@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>AI Lab Setup</title></head>
+<body style="font-family:Arial;text-align:center;padding:60px;">
+    <h2>Setting up {{ device.name }}…</h2>
+    <p id="msg">Provisioning this device for AI Lab attendance.</p>
+    <script>
+        try {
+            localStorage.setItem("lab_device_token", "{{ token|escapejs }}");
+            document.getElementById("msg").textContent = "Done! Redirecting to AI Lab…";
+            setTimeout(() => { window.location.href = "/attendance/lab/"; }, 1200);
+        } catch (e) {
+            document.getElementById("msg").textContent = "Could not save setup. Check Safari privacy settings.";
+        }
+    </script>
+</body>
+</html>

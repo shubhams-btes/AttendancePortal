@@ -8,12 +8,12 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import get_object_or_404
 from django.views.generic import TemplateView
 
-from attendance.models import Attendance
+from attendance.models import Attendance, LabAttendance
 from students.models import Student
 from batches.models import Batch
 from attendance.utils import is_holiday
 from attendance.utils import holiday_type
-from .services import build_monthly_report,build_monthly_workbook
+from .services import build_monthly_report,build_monthly_workbook, format_minutes
 from django.http import HttpResponse
 
 
@@ -660,3 +660,125 @@ class ExportMonthlyAttendanceView(LoginRequiredMixin, View):
         )
         wb.save(response)
         return response
+    
+
+class LabDailyReportView(LoginRequiredMixin, TemplateView):
+    template_name = "reports/lab_daily.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+
+        date_str = self.request.GET.get("date")
+        try:
+            selected_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
+        except ValueError:
+            selected_date = date.today()
+
+        sessions = (
+            LabAttendance.objects
+            .filter(attendance_date=selected_date)
+            .select_related("student", "student__batch")
+            .order_by("check_in_time")
+        )
+
+        batches = Batch.objects.all()
+        if self.request.user.role == "TRAINER":
+            batches = batches.filter(trainer=self.request.user)
+            sessions = sessions.filter(student__batch__trainer=self.request.user)
+
+        batch_id = self.request.GET.get("batch")
+        if batch_id:
+            sessions = sessions.filter(student__batch_id=batch_id)
+
+        rows = []
+        total_minutes = 0
+        open_count = 0
+        for s in sessions:
+            dur = s.duration_minutes
+            if dur is not None:
+                total_minutes += dur
+            else:
+                open_count += 1
+            rows.append({
+                "student": s.student,
+                "check_in": s.check_in_time,
+                "check_out": s.check_out_time,
+                "duration": format_minutes(dur),   # "2h 15m" or "—"
+                "in_progress": s.check_out_time is None,
+            })
+
+        context.update({
+            "selected_date": selected_date,
+            "batches": batches,
+            "selected_batch": batch_id,
+            "rows": rows,
+            "total_sessions": len(rows),
+            "total_time": format_minutes(total_minutes),
+            "open_count": open_count,
+        })
+        return context
+    
+class LabMonthlyReportView(LoginRequiredMixin, TemplateView):
+    template_name = "reports/lab_monthly.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        today = date.today()
+        year = int(self.request.GET.get("year", today.year))
+        month = int(self.request.GET.get("month", today.month))
+
+        sessions = (
+            LabAttendance.objects
+            .filter(attendance_date__year=year, attendance_date__month=month)
+            .select_related("student", "student__batch")
+        )
+
+        batches = Batch.objects.all()
+        if self.request.user.role == "TRAINER":
+            batches = batches.filter(trainer=self.request.user)
+            sessions = sessions.filter(student__batch__trainer=self.request.user)
+
+        batch_id = self.request.GET.get("batch")
+        if batch_id:
+            sessions = sessions.filter(student__batch_id=batch_id)
+
+        # Aggregate per student
+        per_student = {}   # student_id -> {student, sessions, total_minutes, open}
+        for s in sessions:
+            sid = s.student_id
+            if sid not in per_student:
+                per_student[sid] = {"student": s.student, "sessions": 0, "total_minutes": 0, "open": 0}
+            per_student[sid]["sessions"] += 1
+            dur = s.duration_minutes
+            if dur is not None:
+                per_student[sid]["total_minutes"] += dur
+            else:
+                per_student[sid]["open"] += 1
+
+        report = []
+        for data in per_student.values():
+            completed = data["sessions"] - data["open"]
+            avg = (data["total_minutes"] // completed) if completed else None
+            report.append({
+                "student": data["student"],
+                "sessions": data["sessions"],
+                "total_time": format_minutes(data["total_minutes"]),
+                "total_minutes": data["total_minutes"],   # for sorting
+                "avg_time": format_minutes(avg),
+                "open": data["open"],
+            })
+
+        # Sort by most lab time
+        report.sort(key=lambda r: r["total_minutes"], reverse=True)
+
+        grand_total = sum(r["total_minutes"] for r in report)
+
+        context.update({
+            "report": report,
+            "month": month, "year": year,
+            "batches": batches, "selected_batch": batch_id,
+            "total_students": len(report),
+            "grand_total_time": format_minutes(grand_total),
+            "months": [{"value": i, "name": calendar.month_name[i]} for i in range(1, 13)],
+        })
+        return context

@@ -104,3 +104,46 @@ class Holiday(models.Model):
     def __str__(self):
         scope = self.batch.batch_code if self.batch else "Global"
         return f"{self.get_type_display()} — {scope} ({self.start_date})"
+    
+class Device(models.Model):
+    """A registered device (the AI Lab iPad). Attendance from this device = lab."""
+    name = models.CharField(max_length=100)          # "AI Lab iPad"
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name
+
+
+class LabAttendance(models.Model):
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="lab_sessions")
+    attendance_date = models.DateField()
+    check_in_time = models.TimeField()
+    check_out_time = models.TimeField(null=True, blank=True)   # null = still in lab
+    device = models.ForeignKey(Device, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student", "attendance_date"],
+                name="unique_lab_attendance_per_day"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["attendance_date"]),
+            models.Index(fields=["student"]),
+        ]
+
+    @property
+    def duration_minutes(self):
+        if self.check_out_time:
+            from datetime import datetime, date
+            cin = datetime.combine(date.min, self.check_in_time)
+            cout = datetime.combine(date.min, self.check_out_time)
+            return int((cout - cin).total_seconds() / 60)
+        return None
+
+    def __str__(self):
+        return f"Lab: {self.student} - {self.attendance_date}"
