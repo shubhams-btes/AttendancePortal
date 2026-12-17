@@ -142,7 +142,7 @@ Trainer Management
                 {% for trainer in trainers %}
 
                 <tr>
-                    <td>{{ forloop.counter }}</td>
+                    <td>{{ forloop.counter0|add:page_obj.start_index }}</td>
                     <td>
 
                         {% if trainer.avatar %}

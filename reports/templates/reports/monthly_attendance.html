@@ -153,6 +153,8 @@ Monthly Attendance Report
 
                     <tr>
 
+                        <th>#</th>
+
                         <th style="min-width:220px;">
 
                             Student
@@ -202,6 +204,8 @@ Monthly Attendance Report
                     {% for row in report %}
 
                     <tr>
+
+                        <td>{{ forloop.counter }}</td>
 
                         <td class="text-start">
 
@@ -278,7 +282,7 @@ Monthly Attendance Report
 
                     <tr>
 
-                        <td colspan="{{ days|length|add:5 }}" class="text-center py-5">
+                        <td colspan="{{ days|length|add:6 }}" class="text-center py-5">
 
                             <i class="bi bi-calendar-x display-4 text-muted"></i>
 

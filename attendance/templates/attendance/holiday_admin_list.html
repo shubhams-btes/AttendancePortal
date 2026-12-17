@@ -20,7 +20,7 @@
             <tbody>
                 {% for h in holidays %}
                 <tr>
-                    <td>{{ forloop.counter }}</td>
+                    <td>{{ forloop.counter0|add:page_obj.start_index }}</td>
                     <td>
                         {% if h.type == "OO" %}
                             <span class="badge bg-warning text-dark">OO</span>

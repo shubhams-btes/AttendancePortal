@@ -255,6 +255,8 @@ Student Attendance History
 
                 <tr>
 
+                    <th>#</th>
+
                     <th>Date</th>
 
                     <th>Time</th>
@@ -272,6 +274,8 @@ Student Attendance History
                 {% for record in history %}
 
                 <tr>
+
+                    <td>{{ forloop.counter }}</td>
 
                     <td>
 
@@ -303,7 +307,7 @@ Student Attendance History
 
                 <tr>
 
-                    <td colspan="4"
+                    <td colspan="5"
                         class="text-center">
 
                         No attendance records found.
