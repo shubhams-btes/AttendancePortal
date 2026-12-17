@@ -1,21 +1,81 @@
+import threading
+
 import cv2
 import numpy as np
+from django.db.models import Count, Max
 
-from insightface.app import FaceAnalysis
+from students.face_utils import app
+from students.models import FaceProfile, Student
 
-from students.models import FaceProfile
+
+# ==========================================================
+# In-memory gallery of registered faces
+# ==========================================================
+#
+# Matching used to load every verified FaceProfile from the database, decode
+# its JSON embedding and compare it in a Python loop on EVERY scan, so scan
+# time grew with every registered student. Now all embeddings are kept in one
+# normalised NumPy matrix and compared with a single matrix multiplication.
+#
+# The matrix is rebuilt only when the verified profiles change. Each scan runs
+# one cheap aggregate query (count + latest updated_at) to detect that, so a
+# change made by any worker process (approval, re-registration, deletion) is
+# picked up on that process's next scan.
+
+_lock = threading.Lock()
+_gallery = {
+    "stamp": None,          # (count, latest updated_at) the matrix was built from
+    "matrix": None,         # (N, 512) float32, rows L2-normalised
+    "student_ids": None,    # (N,) student id for each row
+}
 
 
-app = FaceAnalysis(
-    name="buffalo_l",
-    providers=["CPUExecutionProvider"]
-)
+def _verified_profiles():
+    return FaceProfile.objects.filter(is_verified=True)
 
-app.prepare(
-    ctx_id=0,
-    det_size=(640, 640)
-)
 
+def _current_stamp():
+    agg = _verified_profiles().aggregate(n=Count("id"), latest=Max("updated_at"))
+    return (agg["n"], agg["latest"])
+
+
+def _build_gallery(stamp):
+    rows = list(_verified_profiles().values_list("student_id", "face_encoding"))
+
+    if not rows:
+        _gallery.update(stamp=stamp, matrix=None, student_ids=None)
+        return
+
+    student_ids = np.array([sid for sid, _ in rows], dtype=np.int64)
+    matrix = np.asarray([enc for _, enc in rows], dtype=np.float32)
+
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    matrix /= norms
+
+    _gallery.update(stamp=stamp, matrix=matrix, student_ids=student_ids)
+
+
+def _get_gallery():
+    stamp = _current_stamp()
+
+    if _gallery["stamp"] != stamp:
+        with _lock:
+            if _gallery["stamp"] != stamp:   # another thread may have rebuilt it
+                _build_gallery(stamp)
+
+    return _gallery["matrix"], _gallery["student_ids"]
+
+
+def invalidate_gallery():
+    """Force a rebuild on the next scan in this process (used by tests)."""
+    with _lock:
+        _gallery.update(stamp=None, matrix=None, student_ids=None)
+
+
+# ==========================================================
+# Recognition
+# ==========================================================
 
 def recognize_face(image_path, threshold=0.65):
     """
@@ -56,43 +116,34 @@ def recognize_face(image_path, threshold=0.65):
             "message": "Multiple faces detected."
         }
 
-    embedding = faces[0].embedding
+    embedding = faces[0].embedding.astype(np.float32)
+    embedding_norm = np.linalg.norm(embedding)
 
-    best_student = None
+    matrix, student_ids = _get_gallery()
 
-    best_similarity = -1
+    if matrix is None or embedding_norm == 0:
+        return {"success": False, "retry": False, "message": "Face not recognized."}
 
-    profiles = FaceProfile.objects.filter(
-        is_verified=True
-    ).select_related("student")
+    # Cosine similarity against every registered face at once.
+    similarities = matrix @ (embedding / embedding_norm)
+    best = int(np.argmax(similarities))
+    best_similarity = float(similarities[best])
 
-    for profile in profiles:
+    if best_similarity < threshold:
+        return {"success": False, "retry": False, "message": "Face not recognized."}
 
-        stored = np.array(
-            profile.face_encoding,
-            dtype=np.float32
-        )
+    best_student = (
+        Student.objects.select_related("batch")
+        .filter(pk=int(student_ids[best]))
+        .first()
+    )
 
-        similarity = np.dot(
-            embedding,
-            stored
-        ) / (
-            np.linalg.norm(embedding)
-            *
-            np.linalg.norm(stored)
-        )
-
-        if similarity > best_similarity:
-
-            best_similarity = similarity
-
-            best_student = profile.student
-
-    if best_student is None or best_similarity < threshold:
+    if best_student is None:
+        # Student was deleted since the gallery was built.
         return {"success": False, "retry": False, "message": "Face not recognized."}
 
     return {
         "success": True,
         "student": best_student,
-        "confidence": round(float(best_similarity * 100), 2),
+        "confidence": round(best_similarity * 100, 2),
     }

@@ -63,6 +63,11 @@ ROOT_URLCONF = 'BTESAttendancePortal.urls'
 # Name shown in the navbar, browser tab, login page and footer.
 APP_DISPLAY_NAME = 'BTES Smart Attendance App'
 
+# Face detection input size (pixels, square). 640 finds faces further from the
+# camera; 320 is ~35% faster per scan and is usually enough for kiosks where
+# the student stands close to a 640x480 camera. Restart the app after changing.
+FACE_DETECTION_SIZE = 640
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',

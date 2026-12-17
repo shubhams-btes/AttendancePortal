@@ -4,15 +4,26 @@ import numpy as np
 from insightface.app import FaceAnalysis
 
 
-# Load the model only once when Django starts
+from django.conf import settings
+
+
+# Load the model only once when Django starts. This single instance is shared
+# by student registration and by attendance matching (attendance.face_matcher).
+#
+# Only the detection and recognition models are loaded: buffalo_l also ships
+# age/gender and 2D/3D landmark models that this app never uses, and running
+# them added ~150 ms to every scan.
 app = FaceAnalysis(
     name="buffalo_l",
+    allowed_modules=["detection", "recognition"],
     providers=["CPUExecutionProvider"]
 )
 
+_det = getattr(settings, "FACE_DETECTION_SIZE", 640)
+
 app.prepare(
     ctx_id=0,
-    det_size=(640, 640)
+    det_size=(_det, _det)
 )
 
 
