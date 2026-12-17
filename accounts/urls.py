@@ -56,4 +56,10 @@ urlpatterns = [
         views.TrainerDeleteView.as_view(),
         name="trainer_delete"
     ),
+
+    path(
+        "trainers/<int:pk>/password/",
+        views.TrainerPasswordChangeView.as_view(),
+        name="trainer_password"
+    ),
 ]

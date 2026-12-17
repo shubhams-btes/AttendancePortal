@@ -226,6 +226,15 @@ Trainer Management
                         </a>
 
                         <a
+                            href="{% url 'accounts:trainer_password' trainer.id %}"
+                            class="btn btn-sm btn-primary"
+                            title="Change Password">
+
+                            <i class="bi bi-key"></i>
+
+                        </a>
+
+                        <a
                             href="{% url 'accounts:trainer_delete' trainer.id %}"
                             class="btn btn-sm btn-danger delete-btn">
 

@@ -1,7 +1,7 @@
 from django.contrib.auth import logout
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.views import LoginView
-from django.shortcuts import redirect
+from django.shortcuts import redirect, get_object_or_404
 from django.urls import reverse_lazy
 from django.views.generic import (
     ListView,
@@ -9,10 +9,17 @@ from django.views.generic import (
     UpdateView,
     DeleteView,
     DetailView,
+    FormView,
     View
 )
 
-from .forms import LoginForm, TrainerCreationForm, TrainerUpdateForm,ProfileUpdateForm
+from .forms import (
+    LoginForm,
+    TrainerCreationForm,
+    TrainerUpdateForm,
+    ProfileUpdateForm,
+    TrainerSetPasswordForm,
+)
 from .models import CustomUser
 from django.contrib import messages
 from django.views.generic import UpdateView
@@ -138,3 +145,41 @@ class TrainerDeleteView(LoginRequiredMixin, AdminRequiredMixin, DeleteView):
     template_name = "accounts/trainer_confirm_delete.html"
 
     success_url = reverse_lazy("accounts:trainer_list")
+
+
+class TrainerPasswordChangeView(LoginRequiredMixin, AdminRequiredMixin, FormView):
+    """
+    Admin sets a new password for a Trainer. Only Trainer accounts can be
+    targeted here; the trainer's existing sessions are logged out because
+    their password hash changes.
+    """
+
+    form_class = TrainerSetPasswordForm
+
+    template_name = "accounts/trainer_password.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        self.trainer = get_object_or_404(
+            CustomUser,
+            pk=kwargs["pk"],
+            role=CustomUser.Role.TRAINER,
+        )
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["user"] = self.trainer
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["trainer"] = self.trainer
+        return context
+
+    def form_valid(self, form):
+        form.save()
+        messages.success(
+            self.request,
+            f"Password updated for {self.trainer.get_full_name() or self.trainer.username}.",
+        )
+        return redirect("accounts:trainer_detail", pk=self.trainer.pk)

@@ -3,6 +3,7 @@ from django.contrib.auth.forms import (
     AuthenticationForm,
     UserCreationForm,
     UserChangeForm,
+    SetPasswordForm,
 )
 
 from .models import CustomUser
@@ -135,3 +136,19 @@ class ProfileUpdateForm(forms.ModelForm):
                 attrs={"class": "form-control"}
             ),
         }
+
+
+class TrainerSetPasswordForm(SetPasswordForm):
+    """
+    Lets an Admin set a new password for a Trainer without knowing the
+    current one. Runs the project's AUTH_PASSWORD_VALIDATORS.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["new_password1"].widget.attrs.update(
+            {"class": "form-control", "autocomplete": "new-password"}
+        )
+        self.fields["new_password2"].widget.attrs.update(
+            {"class": "form-control", "autocomplete": "new-password"}
+        )
