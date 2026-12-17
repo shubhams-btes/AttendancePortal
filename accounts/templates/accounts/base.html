@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>{% block title %} AI Lab Attendance System {% endblock %}</title>
+    <title>{% block title %}{{ APP_DISPLAY_NAME }}{% endblock %}</title>
 
     <!-- Bootstrap -->
     <link
@@ -36,7 +36,7 @@
           <i class="bi bi-list fs-4"></i>
         </button>
 
-        <a class="navbar-brand fw-bold" href="#"> AI Lab Attendance System </a>
+        <a class="navbar-brand fw-bold" href="#"> {{ APP_DISPLAY_NAME }} </a>
 
         <div class="ms-auto">
           {% if user.is_authenticated %}
@@ -224,7 +224,7 @@
     <!-- Footer -->
 
     <footer class="bg-light border-top text-center py-3 mt-5">
-      <small> © 2026 BTES AI Lab Attendance System </small>
+      <small> © 2026 {{ APP_DISPLAY_NAME }} </small>
     </footer>
 
     <!-- Bootstrap JS -->

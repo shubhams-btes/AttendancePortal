@@ -1,5 +1,5 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.shortcuts import redirect
+from django.shortcuts import redirect, get_object_or_404
 from django.urls import reverse_lazy
 from django.views.generic import (
     ListView,
@@ -17,7 +17,7 @@ from .models import Course, Batch
 from django.contrib import messages
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from django.contrib.auth.decorators import user_passes_test
+from django.contrib.auth.decorators import login_required, user_passes_test
 
 def _is_admin(user):
     return user.is_authenticated and user.role == "ADMIN"
@@ -95,12 +95,27 @@ class BatchListView(LoginRequiredMixin, ListView):
                 "trainer"
             )
 
-        return Batch.objects.select_related(
+        # Trainers see their current batches by default; completed batches
+        # live under a separate "Completed" view (?view=completed).
+        qs = Batch.objects.select_related(
             "course",
             "trainer"
         ).filter(
             trainer=self.request.user
         )
+
+        if self._show_completed():
+            return qs.filter(status=Batch.Status.COMPLETED)
+
+        return qs.exclude(status=Batch.Status.COMPLETED)
+
+    def _show_completed(self):
+        return self.request.GET.get("view") == "completed"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["show_completed"] = self._show_completed()
+        return context
 
 
 class BatchDetailView(LoginRequiredMixin, DetailView):
@@ -134,6 +149,11 @@ class BatchDetailView(LoginRequiredMixin, DetailView):
             s.todays_attendance = today_map.get(s.id)
 
         context["students"] = students
+        context["attendance_closed"] = batch.is_completed
+        can_complete, complete_reason = batch.can_mark_completed(self.request.user, today)
+        context["can_complete"] = can_complete
+        context["complete_reason"] = complete_reason
+        context["last_working_day"] = batch.last_working_day
         return context
 
 
@@ -188,4 +208,30 @@ def refresh_batch_status(request):
     else:
         messages.info(request, "No batches needed activation.")
 
+    return redirect("batches:batch_list")
+
+
+@login_required
+@require_POST
+def complete_batch(request, pk):
+    """
+    Trainer (or admin) marks a batch COMPLETED, allowed from the batch's
+    last working day onwards. Completed batches stop accepting attendance
+    and drop out of the trainer's current batch list.
+    """
+    if request.user.role == CustomUser.Role.ADMIN:
+        batch = get_object_or_404(Batch, pk=pk)
+    else:
+        batch = get_object_or_404(Batch, pk=pk, trainer=request.user)
+
+    allowed, reason = batch.can_mark_completed(request.user)
+    if not allowed:
+        messages.error(request, reason)
+        return redirect("batches:batch_detail", pk=batch.pk)
+
+    batch.status = Batch.Status.COMPLETED
+    batch.is_registration_open = False
+    batch.save(update_fields=["status", "is_registration_open", "updated_at"])
+
+    messages.success(request, f"Batch {batch.batch_code} marked as completed.")
     return redirect("batches:batch_list")

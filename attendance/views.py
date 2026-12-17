@@ -114,7 +114,9 @@ class OOListCreateView(LoginRequiredMixin, View):
 
         # Resolve which batches this OO applies to.
         if batch_choice == "all":
-            batches = Batch.objects.filter(trainer=request.user)
+            batches = Batch.objects.filter(trainer=request.user).exclude(
+                status=Batch.Status.COMPLETED
+            )
         else:
             # Verify the selected batch really belongs to this trainer.
             batch = get_object_or_404(Batch, pk=batch_choice, trainer=request.user)

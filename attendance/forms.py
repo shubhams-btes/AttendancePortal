@@ -15,7 +15,10 @@ class OOForm(forms.Form):
     def __init__(self, *args, trainer=None, **kwargs):
         super().__init__(*args, **kwargs)
         # Scope batch choices to THIS trainer's batches, plus an "all" option.
-        qs = Batch.objects.filter(trainer=trainer) if trainer else Batch.objects.none()
+        qs = (
+            Batch.objects.filter(trainer=trainer).exclude(status=Batch.Status.COMPLETED)
+            if trainer else Batch.objects.none()
+        )
         choices = [("all", "All My Batches")] + [(str(b.id), b.batch_code) for b in qs]
         self.fields["batch"].choices = choices
 

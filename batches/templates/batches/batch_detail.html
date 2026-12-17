@@ -280,6 +280,13 @@ Batch Details
 
             </div>
 
+            {% if attendance_closed %}
+            <div class="alert alert-secondary m-3 mb-0">
+                <i class="bi bi-lock"></i>
+                This batch is completed. Attendance marking is disabled.
+            </div>
+            {% endif %}
+
             <div class="card-body">
 
                 {% if students %}
@@ -371,7 +378,9 @@ Batch Details
                                             <span class="badge bg-danger">{{ student.todays_attendance.get_status_display }}</span>
                                         {% endif %}
                                     {% else %}
-                                        {% if request.user.role == "ADMIN" or batch.trainer == request.user %}
+                                        {% if attendance_closed %}
+                                        <span class="text-muted small">Closed</span>
+                                        {% elif request.user.role == "ADMIN" or batch.trainer == request.user %}
                                         <form method="post" action="{% url 'students:mark_present' student.id %}"
                                             style="display:inline; margin:0"
                                             onsubmit="return confirm('Mark {{ student.first_name }} present for today?');">
@@ -423,13 +432,30 @@ Batch Details
 
 <div class="mt-4 d-flex justify-content-between align-items-center">
 
-    <a href="{% url 'batches:batch_list' %}"
+    <a href="{% url 'batches:batch_list' %}{% if batch.is_completed and request.user.role != "ADMIN" %}?view=completed{% endif %}"
        class="btn btn-secondary">
         <i class="bi bi-arrow-left"></i>
         Back
     </a>
 
     <div class="d-flex gap-2">
+
+        {% if can_complete %}
+        <form method="post" action="{% url 'batches:batch_complete' batch.id %}" class="m-0"
+              onsubmit="return confirm('Mark batch {{ batch.batch_code }} as completed? Attendance will no longer be accepted for this batch.');">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-success">
+                <i class="bi bi-flag"></i>
+                Mark as Completed
+            </button>
+        </form>
+        {% elif not batch.is_completed and batch.trainer == request.user %}
+        <button type="button" class="btn btn-outline-secondary" disabled
+                title="{{ complete_reason }}">
+            <i class="bi bi-flag"></i>
+            Mark as Completed (from {{ last_working_day|date:"d M Y" }})
+        </button>
+        {% endif %}
 
         {% if request.user.role == "ADMIN" or batch.trainer == request.user %}
         <a href="{% url 'reports:monthly' %}?batch={{ batch.id }}"

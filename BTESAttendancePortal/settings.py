@@ -60,6 +60,9 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'BTESAttendancePortal.urls'
 
+# Name shown in the navbar, browser tab, login page and footer.
+APP_DISPLAY_NAME = 'BTES Smart Attendance App'
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
@@ -71,6 +74,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'accounts.context_processors.app_display_name',
             ],
         },
     },

@@ -232,6 +232,10 @@ class MarkStudentLeaveView(LoginRequiredMixin, View):
             messages.error(request, "You can only mark leave for students in your own batches.")
             return redirect("batches:batch_detail", pk=student.batch_id)
 
+        if student.batch.is_completed:
+            messages.error(request, "This batch is completed. Attendance can no longer be marked.")
+            return redirect("batches:batch_detail", pk=student.batch_id)
+
         form = StudentLeaveForm(request.POST)
         if not form.is_valid():
             # Surface the first error; the form is in a modal so we redirect back.
@@ -327,6 +331,10 @@ class MarkStudentPresentView(LoginRequiredMixin, View):
         # Same permission gate as the leave view.
         if user.role != "ADMIN" and student.batch.trainer_id != user.id:
             messages.error(request, "You can only mark attendance for students in your own batches.")
+            return redirect("batches:batch_detail", pk=student.batch_id)
+
+        if student.batch.is_completed:
+            messages.error(request, "This batch is completed. Attendance can no longer be marked.")
             return redirect("batches:batch_detail", pk=student.batch_id)
 
         today = timezone.localdate()          # server-stamped; today only

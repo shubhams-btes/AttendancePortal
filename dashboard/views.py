@@ -73,7 +73,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
         else:
 
-            trainer_batches = Batch.objects.filter(trainer=user)
+            # Completed batches are excluded from the trainer's dashboard —
+            # it reflects only their current (upcoming / active) batches.
+            trainer_batches = Batch.objects.filter(trainer=user).exclude(
+                status=Batch.Status.COMPLETED
+            )
 
             active_students = Student.objects.filter(
                 batch__in=trainer_batches,
