@@ -337,6 +337,10 @@ class MarkStudentPresentView(LoginRequiredMixin, View):
             messages.error(request, "This batch is completed. Attendance can no longer be marked.")
             return redirect("batches:batch_detail", pk=student.batch_id)
 
+        if student.status != Student.Status.ACTIVE:
+            messages.error(request, "Only active students can be marked present.")
+            return redirect("batches:batch_detail", pk=student.batch_id)
+
         today = timezone.localdate()          # server-stamped; today only
 
         # Don't mark before the student registered.

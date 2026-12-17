@@ -12,6 +12,7 @@ from .views import (
     BatchDeleteView,
     refresh_batch_status,
     complete_batch,
+    mark_all_present,
 )
 
 app_name = "batches"
@@ -81,4 +82,5 @@ urlpatterns = [
     ),
      path("refresh-status/", refresh_batch_status, name="refresh_batch_status"),
     path("<int:pk>/complete/", complete_batch, name="batch_complete"),
+    path("<int:pk>/mark-all-present/", mark_all_present, name="mark_all_present"),
 ]

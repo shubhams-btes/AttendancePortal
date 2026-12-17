@@ -50,7 +50,7 @@ class DailyAttendanceView(LoginRequiredMixin, TemplateView):
 
             context["selected_date"] = selected_date
 
-            batches = Batch.objects.all()
+            batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
 
             if self.request.user.role == "TRAINER":
                 batches = batches.filter(
@@ -66,9 +66,11 @@ class DailyAttendanceView(LoginRequiredMixin, TemplateView):
             "batch"
         ).filter(
             status=Student.Status.ACTIVE
+        ).exclude(
+            batch__status=Batch.Status.COMPLETED
         )
 
-        batches = Batch.objects.all()
+        batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
 
         if self.request.user.role == "TRAINER":
 
@@ -207,7 +209,7 @@ class MonthlyAttendanceView(LoginRequiredMixin, TemplateView):
         #     status=Student.Status.ACTIVE
         # )
 
-        batches = Batch.objects.all()
+        batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
 
         if self.request.user.role == "TRAINER":
 
@@ -405,7 +407,7 @@ class BatchAttendanceView(LoginRequiredMixin, TemplateView):
 
             context["selected_date"] = selected_date
 
-            batches = Batch.objects.all()
+            batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
 
             if self.request.user.role == "TRAINER":
                 batches = batches.filter(
@@ -417,7 +419,7 @@ class BatchAttendanceView(LoginRequiredMixin, TemplateView):
 
             return context
 
-        batches = Batch.objects.all()
+        batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
 
         if self.request.user.role == "TRAINER":
 
@@ -428,7 +430,7 @@ class BatchAttendanceView(LoginRequiredMixin, TemplateView):
         selected_batch_id = self.request.GET.get("batch")
         selected_batch = None
         if selected_batch_id:
-            selected_batch = Batch.objects.filter(pk=selected_batch_id).first()
+            selected_batch = batches.filter(pk=selected_batch_id).first()
 
         ht = holiday_type(selected_date, selected_batch)
         
@@ -449,6 +451,8 @@ class BatchAttendanceView(LoginRequiredMixin, TemplateView):
             ).filter(
                 batch_id=selected_batch,
                 status=Student.Status.ACTIVE
+            ).exclude(
+                batch__status=Batch.Status.COMPLETED
             )
 
             attendance_map = {
@@ -541,6 +545,8 @@ class StudentHistoryView(LoginRequiredMixin, TemplateView):
             "batch"
         ).filter(
             status=Student.Status.ACTIVE
+        ).exclude(
+            batch__status=Batch.Status.COMPLETED
         )
 
         if self.request.user.role == "TRAINER":
@@ -677,11 +683,13 @@ class LabDailyReportView(LoginRequiredMixin, TemplateView):
         sessions = (
             LabAttendance.objects
             .filter(attendance_date=selected_date)
+            .filter(student__status=Student.Status.ACTIVE)
+            .exclude(student__batch__status=Batch.Status.COMPLETED)
             .select_related("student", "student__batch")
             .order_by("check_in_time")
         )
 
-        batches = Batch.objects.all()
+        batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
         if self.request.user.role == "TRAINER":
             batches = batches.filter(trainer=self.request.user)
             sessions = sessions.filter(student__batch__trainer=self.request.user)
@@ -730,10 +738,12 @@ class LabMonthlyReportView(LoginRequiredMixin, TemplateView):
         sessions = (
             LabAttendance.objects
             .filter(attendance_date__year=year, attendance_date__month=month)
+            .filter(student__status=Student.Status.ACTIVE)
+            .exclude(student__batch__status=Batch.Status.COMPLETED)
             .select_related("student", "student__batch")
         )
 
-        batches = Batch.objects.all()
+        batches = Batch.objects.exclude(status=Batch.Status.COMPLETED)
         if self.request.user.role == "TRAINER":
             batches = batches.filter(trainer=self.request.user)
             sessions = sessions.filter(student__batch__trainer=self.request.user)

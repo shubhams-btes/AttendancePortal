@@ -92,42 +92,16 @@ class Batch(models.Model):
     def is_completed(self):
         return self.status == self.Status.COMPLETED
 
-    @property
-    def last_working_day(self):
+    def can_mark_completed(self, user):
         """
-        The batch's last working day: end_date, stepped back over weekends,
-        global holidays and this batch's OO days. Falls back to end_date if
-        every day back to start_date is non-working.
+        Completion is always a manual decision by the batch's trainer (or an
+        admin) -- never automatic from end_date, because batches are often
+        extended or wrapped up early. Returns (allowed, reason_if_not).
         """
-        from datetime import timedelta
-        from attendance.utils import is_holiday
-
-        day = self.end_date
-        while day >= self.start_date:
-            if not is_holiday(day, self):
-                return day
-            day -= timedelta(days=1)
-        return self.end_date
-
-    def can_mark_completed(self, user, today=None):
-        """
-        The batch's trainer (or an admin) may mark it COMPLETED from its last
-        working day onwards. Returns (allowed, reason_if_not).
-        """
-        from django.utils import timezone
-
         if self.is_completed:
             return False, "This batch is already completed."
 
         if user.role != "ADMIN" and self.trainer_id != user.id:
             return False, "You can only complete your own batches."
-
-        today = today or timezone.localdate()
-        last_day = self.last_working_day
-        if today < last_day:
-            return False, (
-                f"This batch can be marked completed on its last working day "
-                f"({last_day:%d %b %Y}) or later."
-            )
 
         return True, ""

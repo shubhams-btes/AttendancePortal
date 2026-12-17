@@ -43,26 +43,31 @@ class BatchCompletionTests(TestCase):
         )
         self.client.force_login(self.trainer)
 
-    # --- last working day / completion permission -----------------------
+    # --- completion permission -----------------------------------------
 
-    def test_last_working_day_skips_weekend(self):
-        saturday = self.end + timedelta(days=(5 - self.end.weekday()))
-        self.batch.end_date = saturday
-        self.assertEqual(self.batch.last_working_day, saturday - timedelta(days=1))
-
-    def test_trainer_can_complete_on_last_working_day(self):
+    def test_trainer_can_complete_batch(self):
         resp = self.client.post(reverse("batches:batch_complete", args=[self.batch.pk]))
         self.assertRedirects(resp, reverse("batches:batch_list"))
         self.batch.refresh_from_db()
         self.assertEqual(self.batch.status, Batch.Status.COMPLETED)
         self.assertFalse(self.batch.is_registration_open)
 
-    def test_trainer_cannot_complete_before_last_working_day(self):
-        self.batch.end_date = self.end + timedelta(days=14)
+    def test_trainer_can_complete_before_end_date(self):
+        # Batches can finish early: no date restriction on the manual click.
+        self.batch.end_date = self.end + timedelta(days=30)
         self.batch.save()
         self.client.post(reverse("batches:batch_complete", args=[self.batch.pk]))
         self.batch.refresh_from_db()
+        self.assertEqual(self.batch.status, Batch.Status.COMPLETED)
+
+    def test_batch_not_auto_completed_after_end_date(self):
+        self.batch.end_date = self.end - timedelta(days=10)
+        self.batch.save()
+        self.client.get(reverse("batches:batch_list"))
+        self.client.get(reverse("batches:batch_detail", args=[self.batch.pk]))
+        self.batch.refresh_from_db()
         self.assertEqual(self.batch.status, Batch.Status.ACTIVE)
+        self.assertEqual(self.batch.effective_status, Batch.Status.ACTIVE)
 
     def test_other_trainer_cannot_complete(self):
         self.client.force_login(self.other)
@@ -130,3 +135,114 @@ class AppDisplayNameTests(TestCase):
         resp = self.client.get(reverse("accounts:login"))
         self.assertContains(resp, "BTES Smart Attendance App")
         self.assertNotContains(resp, "AI Lab Attendance System")
+
+
+class AttendanceVisibilityAndBulkTests(TestCase):
+    """Completed-batch and inactive students are hidden; Mark All Present."""
+
+    def setUp(self):
+        from attendance.models import LabAttendance
+        self.trainer = CustomUser.objects.create_user(
+            username="t1", password="x", role="TRAINER", phone="9200000001"
+        )
+        course = Course.objects.create(course_name="AI")
+        self.day = _weekday_on_or_before(date.today())
+
+        def batch(code, status):
+            return Batch.objects.create(
+                batch_code=code, course=course, trainer=self.trainer,
+                start_date=self.day - timedelta(days=30),
+                end_date=self.day + timedelta(days=30), status=status,
+            )
+        self.active_batch = batch("ACT", Batch.Status.ACTIVE)
+        self.done_batch = batch("DONE", Batch.Status.COMPLETED)
+
+        def student(n, b, status=Student.Status.ACTIVE):
+            return Student.objects.create(
+                first_name=f"F{n}", last_name="L", email=f"v{n}@example.com",
+                phone=f"870000000{n}", batch=b, status=status,
+            )
+        self.a1 = student(1, self.active_batch)
+        self.a2 = student(2, self.active_batch)
+        self.inactive = student(3, self.active_batch, Student.Status.INACTIVE)
+        self.done = student(4, self.done_batch)
+        for s in (self.a1, self.inactive, self.done):
+            LabAttendance.objects.create(student=s, attendance_date=self.day, check_in_time="10:00")
+        self.client.force_login(self.trainer)
+
+    # --- hidden from lists and reports ----------------------------------
+
+    def test_batch_detail_lists_only_active_students(self):
+        resp = self.client.get(reverse("batches:batch_detail", args=[self.active_batch.pk]))
+        self.assertEqual(set(resp.context["students"]), {self.a1, self.a2})
+
+    def test_completed_batch_detail_lists_no_students(self):
+        resp = self.client.get(reverse("batches:batch_detail", args=[self.done_batch.pk]))
+        self.assertEqual(resp.context["students"], [])
+
+    def test_daily_report_hides_completed_and_inactive(self):
+        resp = self.client.get(reverse("reports:daily"), {"date": self.day.isoformat()})
+        shown = {row["student"] for row in resp.context["report"]}
+        self.assertEqual(shown, {self.a1, self.a2})
+        self.assertNotIn(self.done_batch, list(resp.context["batches"]))
+
+    def test_monthly_report_hides_completed_and_inactive(self):
+        resp = self.client.get(reverse("reports:monthly"),
+                               {"year": self.day.year, "month": self.day.month})
+        shown = {row["student"] for row in resp.context["report"]}
+        self.assertEqual(shown, {self.a1, self.a2})
+
+    def test_batch_report_ignores_completed_batch(self):
+        resp = self.client.get(reverse("reports:batch"),
+                               {"batch": self.done_batch.pk, "date": self.day.isoformat()})
+        self.assertEqual(resp.context["report"], [])
+
+    def test_student_history_hides_completed_and_inactive(self):
+        resp = self.client.get(reverse("reports:student"))
+        self.assertEqual(set(resp.context["students"]), {self.a1, self.a2})
+        resp = self.client.get(reverse("reports:student"), {"student": self.done.pk})
+        self.assertEqual(resp.status_code, 404)
+
+    def test_lab_reports_hide_completed_and_inactive(self):
+        resp = self.client.get(reverse("reports:lab_daily"), {"date": self.day.isoformat()})
+        self.assertEqual({r["student"] for r in resp.context["rows"]}, {self.a1})
+        resp = self.client.get(reverse("reports:lab_monthly"),
+                               {"year": self.day.year, "month": self.day.month})
+        self.assertEqual({r["student"] for r in resp.context["report"]}, {self.a1})
+
+    # --- mark all present ------------------------------------------------
+
+    @mock.patch("attendance.utils.is_holiday", return_value=False)
+    def test_mark_all_present(self, _):
+        Attendance.objects.create(
+            student=self.a2, attendance_date=date.today(), attendance_time="00:00",
+            status=Attendance.Status.LEAVE,
+        )
+        self.client.post(reverse("batches:mark_all_present", args=[self.active_batch.pk]))
+        today = Attendance.objects.filter(attendance_date=date.today())
+        self.assertEqual(today.get(student=self.a1).status, Attendance.Status.PRESENT)
+        self.assertEqual(today.get(student=self.a2).status, Attendance.Status.LEAVE)  # untouched
+        self.assertFalse(today.filter(student=self.inactive).exists())
+
+    @mock.patch("attendance.utils.is_holiday", return_value=False)
+    def test_mark_all_present_blocked_for_completed_batch(self, _):
+        self.client.post(reverse("batches:mark_all_present", args=[self.done_batch.pk]))
+        self.assertFalse(Attendance.objects.filter(student=self.done).exists())
+
+    @mock.patch("attendance.utils.is_holiday", return_value=True)
+    def test_mark_all_present_blocked_on_holiday(self, _):
+        self.client.post(reverse("batches:mark_all_present", args=[self.active_batch.pk]))
+        self.assertFalse(Attendance.objects.exists())
+
+    def test_mark_all_present_other_trainer_forbidden(self):
+        other = CustomUser.objects.create_user(
+            username="t2", password="x", role="TRAINER", phone="9200000002"
+        )
+        self.client.force_login(other)
+        resp = self.client.post(reverse("batches:mark_all_present", args=[self.active_batch.pk]))
+        self.assertEqual(resp.status_code, 404)
+
+    @mock.patch("students.views.is_holiday", return_value=False)
+    def test_single_present_blocked_for_inactive_student(self, _):
+        self.client.post(reverse("students:mark_present", args=[self.inactive.pk]))
+        self.assertFalse(Attendance.objects.filter(student=self.inactive).exists())

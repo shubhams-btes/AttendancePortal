@@ -10,6 +10,7 @@ from django.views.generic import (
 )
 
 from accounts.models import CustomUser
+from students.models import Student
 from attendance.models import Attendance
 from accounts.views import AdminRequiredMixin
 from .forms import CourseForm, BatchForm
@@ -134,8 +135,15 @@ class BatchDetailView(LoginRequiredMixin, DetailView):
         batch = self.object
         today = timezone.localdate()
 
-        # Fetch the batch's students
-        students = list(batch.students.all())   # adjust related_name/filter if needed
+        # Attendance list: only active students, and none at all once the
+        # batch is completed (attendance is closed for it).
+        if batch.is_completed:
+            students = []
+        else:
+            students = list(
+                batch.students.filter(status=Student.Status.ACTIVE)
+                .order_by("first_name", "last_name")
+            )
 
         # Map each student → their attendance record for today
         today_map = {
@@ -150,10 +158,19 @@ class BatchDetailView(LoginRequiredMixin, DetailView):
 
         context["students"] = students
         context["attendance_closed"] = batch.is_completed
-        can_complete, complete_reason = batch.can_mark_completed(self.request.user, today)
-        context["can_complete"] = can_complete
-        context["complete_reason"] = complete_reason
-        context["last_working_day"] = batch.last_working_day
+        context["can_complete"], _ = batch.can_mark_completed(self.request.user)
+        context["ends_early"] = today < batch.end_date
+        context["can_mark_attendance"] = (
+            not batch.is_completed
+            and (self.request.user.role == CustomUser.Role.ADMIN
+                 or batch.trainer_id == self.request.user.id)
+        )
+        # Students Mark All Present would change: no record yet, or Absent.
+        context["unmarked_count"] = sum(
+            1 for s in students
+            if s.todays_attendance is None
+            or s.todays_attendance.status == Attendance.Status.ABSENT
+        )
         return context
 
 
@@ -215,9 +232,10 @@ def refresh_batch_status(request):
 @require_POST
 def complete_batch(request, pk):
     """
-    Trainer (or admin) marks a batch COMPLETED, allowed from the batch's
-    last working day onwards. Completed batches stop accepting attendance
-    and drop out of the trainer's current batch list.
+    Trainer (or admin) marks a batch COMPLETED. This is always a manual
+    click -- never automatic from end_date -- since batches are often
+    extended or finish early. Completed batches stop accepting attendance
+    and drop out of the trainer's current lists and reports.
     """
     if request.user.role == CustomUser.Role.ADMIN:
         batch = get_object_or_404(Batch, pk=pk)
@@ -235,3 +253,86 @@ def complete_batch(request, pk):
 
     messages.success(request, f"Batch {batch.batch_code} marked as completed.")
     return redirect("batches:batch_list")
+
+
+@login_required
+@require_POST
+def mark_all_present(request, pk):
+    """
+    Manual fallback: mark every active student in the batch PRESENT for
+    today in one click. Students already marked Present or on Leave are left
+    alone; Absent is upgraded to Present (same rules as the single P button).
+    """
+    from django.db import IntegrityError, transaction
+    from attendance.utils import is_holiday
+
+    if request.user.role == CustomUser.Role.ADMIN:
+        batch = get_object_or_404(Batch, pk=pk)
+    else:
+        batch = get_object_or_404(Batch, pk=pk, trainer=request.user)
+
+    if batch.is_completed:
+        messages.error(request, "This batch is completed. Attendance can no longer be marked.")
+        return redirect("batches:batch_detail", pk=batch.pk)
+
+    today = timezone.localdate()
+
+    if is_holiday(today, batch):
+        messages.error(request, "Today is a weekend, holiday or OO day for this batch.")
+        return redirect("batches:batch_detail", pk=batch.pk)
+
+    now = timezone.localtime().time()
+    students = batch.students.filter(status=Student.Status.ACTIVE)
+
+    marked = upgraded = skipped_existing = skipped_prereg = 0
+
+    with transaction.atomic():
+        existing = {
+            a.student_id: a
+            for a in Attendance.objects.select_for_update().filter(
+                student__in=students, attendance_date=today
+            )
+        }
+
+        for student in students:
+            reg_date = student.registration_date.date() if student.registration_date else None
+            if reg_date and today < reg_date:
+                skipped_prereg += 1
+                continue
+
+            record = existing.get(student.id)
+
+            if record is None:
+                try:
+                    with transaction.atomic():
+                        Attendance.objects.create(
+                            student=student,
+                            attendance_date=today,
+                            attendance_time=now,
+                            status=Attendance.Status.PRESENT,
+                        )
+                    marked += 1
+                except IntegrityError:
+                    # A face scan landed for this student just now.
+                    skipped_existing += 1
+
+            elif record.status == Attendance.Status.ABSENT:
+                record.status = Attendance.Status.PRESENT
+                record.attendance_time = now
+                record.reason = None
+                record.save(update_fields=["status", "attendance_time", "reason"])
+                upgraded += 1
+
+            else:
+                skipped_existing += 1
+
+    total = marked + upgraded
+    if total:
+        msg = f"{total} student(s) marked present for today."
+        if skipped_existing:
+            msg += f" {skipped_existing} already marked (Present/Leave) were left unchanged."
+        messages.success(request, msg)
+    else:
+        messages.info(request, "Everyone is already marked for today. Nothing changed.")
+
+    return redirect("batches:batch_detail", pk=batch.pk)

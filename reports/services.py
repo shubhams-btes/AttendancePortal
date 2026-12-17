@@ -8,7 +8,11 @@ from attendance.utils import holiday_type
 
 def build_monthly_report(user, year, month, batch_id=None):
     """Returns (report, total_days, students-scoped) — the same data the view renders."""
-    students = Student.objects.select_related("batch").filter(status=Student.Status.ACTIVE)
+    students = (
+        Student.objects.select_related("batch")
+        .filter(status=Student.Status.ACTIVE)
+        .exclude(batch__status=Batch.Status.COMPLETED)
+    )
 
     if user.role == "TRAINER":
         students = students.filter(batch__trainer=user)
