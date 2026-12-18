@@ -255,3 +255,28 @@ class BuildAndMatchLoggingTests(TestCase):
         self.assertIn("faces=2", line)
         self.assertIn("best_match=", line)
         self.assertIn(f"best_student_id={st.pk}", line)
+
+
+class NetworkTimingTests(TestCase):
+
+    def test_proxy_queue_ms_from_nginx_header(self):
+        import time as _t
+        from django.test import RequestFactory
+        from .timing import proxy_queue_ms
+        rf = RequestFactory()
+        req = rf.post("/", HTTP_X_REQUEST_START=f"t={_t.time() - 0.25:.3f}")
+        self.assertTrue(200 <= proxy_queue_ms(req) <= 2000)
+        self.assertIsNone(proxy_queue_ms(rf.post("/")))
+        self.assertIsNone(proxy_queue_ms(rf.post("/", HTTP_X_REQUEST_START="t=garbage")))
+        self.assertIsNone(proxy_queue_ms(rf.post("/", HTTP_X_REQUEST_START="t=1")))  # absurd clock
+
+    def test_network_phases_logged(self):
+        from django.urls import reverse
+        with self.assertLogs("attendance.timing", level="INFO") as logs:
+            self.client.post(reverse("attendance:scan_timing"), {
+                "scan_id": "abcd1234", "device": "ipad", "first_byte_ms": "1100",
+                "connect_ms": "0", "tls_ms": "0", "new_connection": "0", "download_ms": "3",
+            })
+        line = logs.output[0]
+        for part in ("first_byte_ms=1100", "connect_ms=0", "new_connection=0", "download_ms=3"):
+            self.assertIn(part, line)

@@ -45,6 +45,31 @@ def _read_build_id():
 BUILD_ID = _read_build_id()
 
 
+def proxy_queue_ms(request):
+    """
+    How long the request waited between reaching the web server (nginx /
+    Apache) and reaching Django, i.e. waiting for a free gunicorn worker.
+    Needs the proxy to stamp the arrival time, e.g. in nginx:
+        proxy_set_header X-Request-Start "t=${msec}";
+    Returns None when the header is absent or unusable.
+    """
+    raw = request.META.get("HTTP_X_REQUEST_START", "")
+    if not raw:
+        return None
+    try:
+        value = float(raw.split("=", 1)[-1].strip())
+    except ValueError:
+        return None
+    if value > 1e14:        # microseconds
+        value /= 1e6
+    elif value > 1e11:      # milliseconds
+        value /= 1e3
+    queued = (time.time() - value) * 1000
+    if not 0 <= queued <= 600_000:
+        return None         # clocks disagree or bad header
+    return round(queued, 1)
+
+
 class ScanTimer:
 
     def __init__(self, kind):
@@ -99,6 +124,14 @@ CLIENT_FIELDS = (
     "round_trip_ms",    # request sent -> JSON parsed (upload + server + download)
     "upload_ms",        # request sent -> photo fully uploaded
     "response_ms",      # photo uploaded -> reply received (server + download)
+    # Resource Timing phases of the scan request (exact, from the browser):
+    "queued_in_browser_ms",
+    "dns_ms",
+    "connect_ms",       # TCP + HTTPS setup; 0 when an open connection was reused
+    "tls_ms",
+    "first_byte_ms",    # request sent -> first byte of reply (upload + queue + server)
+    "download_ms",
+    "new_connection",   # 1 = had to open a new connection for this scan
     "image_kb",
     "video_w",
     "video_h",

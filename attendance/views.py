@@ -21,7 +21,7 @@ from .models import Attendance, Device
 from batches.models import Batch
 from .models import Holiday
 from .forms import OOForm,HolidayForm, HolidayCSVForm
-from .timing import ScanTimer, log_client_timing
+from .timing import ScanTimer, log_client_timing, proxy_queue_ms
 
 
 MAX_CAPTURE_BYTES = 8 * 1024 * 1024
@@ -97,6 +97,9 @@ class AttendanceView(View):
             })
 
         timer = ScanTimer("attendance")
+        queued = proxy_queue_ms(request)
+        if queued is not None:
+            timer.note("proxy_queue_ms", queued)
         outcome = "error"
         image_path = None
         try:
@@ -390,6 +393,9 @@ class LabAttendanceView(View):
             return JsonResponse({"success": False, "message": error})
 
         timer = ScanTimer("lab")
+        queued = proxy_queue_ms(request)
+        if queued is not None:
+            timer.note("proxy_queue_ms", queued)
         outcome = "error"
         image_path = None
         try:

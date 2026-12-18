@@ -348,6 +348,36 @@ function dataUrlToBlob(dataUrl){
     return new Blob([bytes], { type: mime });
 }
 
+/* ---- precise network phases from the browser's Resource Timing API ----
+   (Safari/iOS supports it.) Splits the scan request into DNS lookup,
+   connection setup, HTTPS handshake, waiting for the first byte of the reply
+   (upload transit + server queue + server work) and download. */
+function networkPhases(url){
+    try{
+        const full = new URL(url || location.href, location.href).href;
+        const entries = performance.getEntriesByType("resource")
+            .filter(e => e.name === full && e.initiatorType === "xmlhttprequest");
+        const e = entries[entries.length - 1];
+        if(!e || !e.responseStart) return {};
+        const d = (a, b) => (a > 0 && b > 0 && b >= a) ? b - a : 0;
+        const phases = {
+            queued_in_browser_ms: d(e.startTime, e.domainLookupStart || e.connectStart || e.requestStart),
+            dns_ms: d(e.domainLookupStart, e.domainLookupEnd),
+            connect_ms: d(e.connectStart, e.connectEnd),
+            tls_ms: e.secureConnectionStart > 0 ? d(e.secureConnectionStart, e.connectEnd) : 0,
+            first_byte_ms: d(e.requestStart, e.responseStart),
+            download_ms: d(e.responseStart, e.responseEnd),
+            new_connection: d(e.connectStart, e.connectEnd) > 0 ? 1 : 0,
+        };
+        // A kiosk runs all day; the browser stops recording once its buffer
+        // (150 entries) is full, so clear it after each read.
+        performance.clearResourceTimings();
+        return phases;
+    } catch(err){
+        return {};
+    }
+}
+
 /* ---- send the photo, timing the upload separately from the reply ----
    XMLHttpRequest (not fetch) because only XHR reports when the upload
    itself has finished. */
@@ -367,6 +397,7 @@ function postWithTiming(url, form){
                 total_ms: end - start,
                 upload_ms: uploadDone !== null ? uploadDone - start : null,
                 response_ms: uploadDone !== null ? end - uploadDone : null,
+                phases: networkPhases(url),
             });
         };
         xhr.onerror = () => reject(new Error("network error"));
@@ -400,6 +431,12 @@ function reportScanTiming(data, client){
         "round trip (ms)": r(client.round_trip_ms),
         "upload (ms)": r(client.upload_ms),
         "reply (ms)": r(client.response_ms),
+        "new connection": client.new_connection,
+        "dns (ms)": r(client.dns_ms),
+        "connect (ms)": r(client.connect_ms),
+        "https handshake (ms)": r(client.tls_ms),
+        "wait for reply (ms)": r(client.first_byte_ms),
+        "download (ms)": r(client.download_ms),
         "server total (ms)": server.server_total_ms,
         "network + upload (ms)": server.server_total_ms != null ? r(client.round_trip_ms - server.server_total_ms) : "-",
         "camera": client.video_w + "x" + client.video_h,
@@ -420,6 +457,13 @@ function reportScanTiming(data, client){
         round_trip_ms: r(client.round_trip_ms),
         upload_ms: r(client.upload_ms),
         response_ms: r(client.response_ms),
+        queued_in_browser_ms: r(client.queued_in_browser_ms),
+        dns_ms: r(client.dns_ms),
+        connect_ms: r(client.connect_ms),
+        tls_ms: r(client.tls_ms),
+        first_byte_ms: r(client.first_byte_ms),
+        download_ms: r(client.download_ms),
+        new_connection: client.new_connection === undefined ? "" : client.new_connection,
         page_build: PAGE_BUILD,
         image_kb: client.image_kb,
         video_w: client.video_w,
@@ -453,6 +497,7 @@ async function sendAttendance(){
         timing.round_trip_ms = sent.total_ms;
         timing.upload_ms = sent.upload_ms;
         timing.response_ms = sent.response_ms;
+        Object.assign(timing, sent.phases);
         reportScanTiming(data, timing);
         progressBar.style.width = "100%";
 
