@@ -51,7 +51,7 @@ class FaceMatcherTests(TestCase):
         """Run recognize_face with the camera stubbed to return `embedding`."""
         face = SimpleNamespace(embedding=np.asarray(embedding, dtype=np.float32))
         with mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
-             mock.patch.object(face_matcher.app, "get", return_value=[face]):
+             mock.patch.object(face_matcher, "_detect_faces", return_value=[face]):
             return face_matcher.recognize_face("unused.png")
 
     def test_matches_correct_student(self):
@@ -98,15 +98,15 @@ class FaceMatcherTests(TestCase):
 
     def test_no_face_and_multiple_faces(self):
         with mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))):
-            with mock.patch.object(face_matcher.app, "get", return_value=[]):
+            with mock.patch.object(face_matcher, "_detect_faces", return_value=[]):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "No face detected.")
             two_similar = [_face(_unit(0), 200), _face(_unit(1), 180)]
-            with mock.patch.object(face_matcher.app, "get", return_value=two_similar):
+            with mock.patch.object(face_matcher, "_detect_faces", return_value=two_similar):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "Multiple faces detected.")
 
     def _scan_faces(self, faces):
         with mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
-             mock.patch.object(face_matcher.app, "get", return_value=faces):
+             mock.patch.object(face_matcher, "_detect_faces", return_value=faces):
             return face_matcher.recognize_face("unused.png")
 
     def test_largest_face_used_when_clearly_bigger(self):
@@ -136,17 +136,18 @@ class ScanTimingTests(TestCase):
     def test_scan_response_and_log_include_timing(self, _):
         from django.urls import reverse
         face = SimpleNamespace(embedding=_unit(1))
-        with mock.patch.object(face_matcher.app, "get", return_value=[face]), \
+        with mock.patch.object(face_matcher, "_detect_faces", return_value=[face]), \
              mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
              self.assertLogs("attendance.timing", level="INFO") as logs:
             resp = self.client.post(reverse("attendance:attendance"),
                                     {"image": "data:image/png;base64,AAAA"})
         timing = resp.json()["timing"]
         self.assertEqual(len(timing["scan_id"]), 8)
-        for step in ("save_image", "read_image", "detect_and_embed", "load_gallery", "other"):
+        for step in ("save_image", "read_image", "detect", "embed", "load_gallery", "other"):
             self.assertIn(step, timing)
         self.assertIn(timing["scan_id"], logs.output[0])
-        self.assertIn("detect_and_embed=", logs.output[0])
+        self.assertIn("detect=", logs.output[0])
+        self.assertIn("embed=", logs.output[0])
 
     def test_client_timing_logged(self):
         from django.urls import reverse
@@ -177,7 +178,7 @@ class CaptureUploadTests(TestCase):
         from django.urls import reverse
         face = SimpleNamespace(embedding=_unit(1))
         with mock.patch("attendance.views.is_holiday", return_value=False), \
-             mock.patch.object(face_matcher.app, "get", return_value=[face]), \
+             mock.patch.object(face_matcher, "_detect_faces", return_value=[face]), \
              mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))):
             return self.client.post(reverse("attendance:attendance"), data)
 
@@ -243,7 +244,7 @@ class BuildAndMatchLoggingTests(TestCase):
         )
         FaceProfile.objects.create(student=st, face_encoding=_unit(5).tolist(), is_verified=True)
         faces = [_face(_unit(500), 220), _face(_unit(501), 80)]
-        with mock.patch.object(face_matcher.app, "get", return_value=faces), \
+        with mock.patch.object(face_matcher, "_detect_faces", return_value=faces), \
              mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
              self.assertLogs("attendance.timing", level="INFO") as logs:
             resp = self.client.post(reverse("attendance:attendance"),

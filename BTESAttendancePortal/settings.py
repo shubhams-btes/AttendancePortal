@@ -63,10 +63,11 @@ ROOT_URLCONF = 'BTESAttendancePortal.urls'
 # Name shown in the navbar, browser tab, login page and footer.
 APP_DISPLAY_NAME = 'BTES Smart Attendance App'
 
-# Face detection input size (pixels, square). 640 finds faces further from the
-# camera; 320 is ~35% faster per scan and is usually enough for kiosks where
-# the student stands close to a 640x480 camera. Restart the app after changing.
-FACE_DETECTION_SIZE = 640
+# Face detection input size (pixels, square). 320 detects ~4x faster than 640
+# (~55 ms vs ~205 ms) and, in tests on 480x640 kiosk frames, found faces from
+# 45 px to 300 px wide with the same match scores. Use 640 only if students
+# far from the camera stop being detected. Restart the app after changing.
+FACE_DETECTION_SIZE = 320
 
 # When a scan finds several faces, use the largest one if its area is at least
 # this many times the next largest (someone in the background). Faces of

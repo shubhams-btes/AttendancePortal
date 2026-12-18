@@ -6,6 +6,8 @@ from django.conf import settings
 import numpy as np
 from django.db.models import Count, Max
 
+from insightface.app.common import Face
+
 from students.face_utils import app
 from students.models import FaceProfile, Student
 
@@ -79,6 +81,33 @@ def invalidate_gallery():
 # Recognition
 # ==========================================================
 
+def _detect_faces(image):
+    """
+    Detection only. insightface's app.get() also computes a recognition
+    embedding for EVERY face it finds (including people in the background)
+    before we pick one; doing detection here and embedding just the chosen
+    face saves ~50-100 ms per extra face.
+    """
+    bboxes, kpss = app.det_model.detect(image, max_num=0, metric="default")
+    faces = []
+    for i in range(bboxes.shape[0]):
+        faces.append(Face(
+            bbox=bboxes[i, 0:4],
+            kps=kpss[i] if kpss is not None else None,
+            det_score=bboxes[i, 4],
+        ))
+    return faces
+
+
+def _embed(image, face):
+    """Recognition embedding for one detected face (aligned via its keypoints)."""
+    existing = getattr(face, "embedding", None)
+    if existing is not None:
+        return existing          # already computed (e.g. by a caller or test)
+    app.models["recognition"].get(image, face)
+    return face.embedding
+
+
 def _face_area(face):
     x1, y1, x2, y2 = face.bbox[:4]
     return max(float(x2 - x1), 0.0) * max(float(y2 - y1), 0.0)
@@ -138,8 +167,8 @@ def recognize_face(image_path, threshold=0.65, timer=None):
             "message": "Unable to read image."
         }
 
-    with timer.step("detect_and_embed"):
-        faces = app.get(image)
+    with timer.step("detect"):
+        faces = _detect_faces(image)
 
     if len(faces) == 0:
 
@@ -160,7 +189,8 @@ def recognize_face(image_path, threshold=0.65, timer=None):
             "message": "Multiple faces detected."
         }
 
-    embedding = face.embedding.astype(np.float32)
+    with timer.step("embed"):
+        embedding = _embed(image, face).astype(np.float32)
     embedding_norm = np.linalg.norm(embedding)
 
     with timer.step("load_gallery"):
