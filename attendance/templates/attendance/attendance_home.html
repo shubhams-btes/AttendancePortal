@@ -506,6 +506,7 @@ function resumeScanning(){
     setDetection("Waiting for someone...");
     setRecognition("Ready to verify");
     lastFrameData = null;
+    waitForMovement = true;     // don't re-send the same scene
     busy = false;               // resume the presence loop
 }
 
@@ -522,6 +523,7 @@ function resetAfter(ms){
         setRecognition("Ready to verify");
         setAttendance("Not Marked");
         lastFrameData = null;
+        waitForMovement = true;
         busy = false;
     }, ms);
 }
@@ -530,12 +532,24 @@ function resetAfter(ms){
    No 3-2-1 timer. A short stillness check (STILL_CHECKS_TO_CAPTURE x
    CHECK_INTERVAL_MS, ~0.2-0.4 s) avoids sending a motion-blurred photo. */
 let stillChecks = 0;
+// After every scan, wait until someone moves in front of the camera before
+// taking another photo. Without this, a bright, still, EMPTY scene counts as
+// "present" and the kiosk keeps sending photos with no face in them, which
+// queues up on the server and delays real scans.
+let waitForMovement = false;
 
 function startPresenceLoop(){
     presenceTimer = setInterval(() => {
         if(busy) return;
 
         const { present, moving } = detectPresence();
+
+        if(present && moving) waitForMovement = false;   // someone (new) stepped in
+
+        if(present && !moving && waitForMovement){
+            stillChecks = 0;           // same scene as the last scan: don't re-send it
+            return;
+        }
 
         if(present && !moving){
             if(stillChecks === 0) holdStart = performance.now();   // timing
