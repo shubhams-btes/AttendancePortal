@@ -308,7 +308,6 @@ function startPresenceLoop(){
         const { present, moving } = detectPresence();
 
         if(present && !moving){
-            if(presenceFrames === 0) holdStart = performance.now();
             presenceFrames++;
             setDetection("Face detected — hold still");
             setScan("Hold Still", "Verifying your identity");
@@ -355,6 +354,31 @@ async function triggerCapture(){
     progressBar.style.width = "30%";
 
     await sendAttendance();
+}
+
+/* ---- photo encoding: small JPEG file (PNG was ~10x larger and slow to upload) ---- */
+const JPEG_QUALITY = 0.85;
+
+function canvasToJpeg(canvas, quality){
+    return new Promise((resolve) => {
+        if(canvas.toBlob){
+            canvas.toBlob((blob) => {
+                if(blob){ resolve(blob); return; }
+                resolve(dataUrlToBlob(canvas.toDataURL("image/jpeg", quality)));
+            }, "image/jpeg", quality);
+        } else {
+            resolve(dataUrlToBlob(canvas.toDataURL("image/jpeg", quality)));
+        }
+    });
+}
+
+function dataUrlToBlob(dataUrl){
+    const [header, b64] = dataUrl.split(",");
+    const mime = header.match(/:(.*?);/)[1];
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
 }
 
 /* ---- scan timing: printed in the console and sent to the server log ---- */
@@ -407,11 +431,13 @@ function reportScanTiming(data, client){
 
 async function sendAttendance(){
     const encodeStart = performance.now();
-    const image = captureCanvas.toDataURL("image/png");
+    const photo = await canvasToJpeg(captureCanvas, JPEG_QUALITY);
+    const form = new FormData();
+    form.append("photo", photo, "capture.jpg");
     const timing = {
         hold_still_ms: holdStillMs,
         encode_ms: performance.now() - encodeStart,
-        image_kb: Math.round(image.length / 1024),
+        image_kb: Math.round(photo.size / 1024),
         video_w: captureCanvas.width,
         video_h: captureCanvas.height,
     };
@@ -422,10 +448,9 @@ async function sendAttendance(){
         const response = await fetch("", {
             method: "POST",
             headers: {
-                "X-CSRFToken": "{{ csrf_token }}",
-                "Content-Type": "application/x-www-form-urlencoded"
+                "X-CSRFToken": "{{ csrf_token }}"
             },
-            body: new URLSearchParams({ image: image })
+            body: form
         });
         const data = await response.json();
         timing.round_trip_ms = performance.now() - fetchStart;
@@ -528,6 +553,7 @@ function startPresenceLoop(){
 
 function startCountdown(){
     countdownActive = true;
+    holdStart = performance.now();   // timing: countdown start -> capture
     setDetection("Face detected");
     setScan("Hold Still", "Capturing in...");
     let seconds = 3;

@@ -134,3 +134,38 @@ class ScanTimingTests(TestCase):
         from django.urls import reverse
         resp = self.client.post(reverse("attendance:scan_timing"), {"scan_id": "<script>"})
         self.assertEqual(resp.status_code, 400)
+
+
+class CaptureUploadTests(TestCase):
+    """Kiosk sends a JPEG file; the old base64 data URL still works."""
+
+    def setUp(self):
+        face_matcher.invalidate_gallery()
+
+    def _post(self, data):
+        from django.urls import reverse
+        face = SimpleNamespace(embedding=_unit(1))
+        with mock.patch("attendance.views.is_holiday", return_value=False), \
+             mock.patch.object(face_matcher.app, "get", return_value=[face]), \
+             mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))):
+            return self.client.post(reverse("attendance:attendance"), data)
+
+    def test_jpeg_file_upload_accepted(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        photo = SimpleUploadedFile("capture.jpg", b"\xff\xd8\xff" + b"0" * 2048, content_type="image/jpeg")
+        resp = self._post({"photo": photo})
+        body = resp.json()
+        self.assertIn("timing", body)               # reached face matching
+        self.assertEqual(body["message"], "Face not recognized.")
+
+    def test_unsupported_file_type_rejected(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        photo = SimpleUploadedFile("x.gif", b"GIF89a", content_type="image/gif")
+        self.assertEqual(self._post({"photo": photo}).json()["message"], "Unsupported image type.")
+
+    def test_legacy_data_url_still_accepted(self):
+        body = self._post({"image": "data:image/png;base64,AAAA"}).json()
+        self.assertIn("timing", body)
+
+    def test_no_image(self):
+        self.assertEqual(self._post({}).json()["message"], "No image received.")

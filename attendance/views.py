@@ -24,19 +24,52 @@ from .forms import OOForm,HolidayForm, HolidayCSVForm
 from .timing import ScanTimer, log_client_timing
 
 
-def _save_capture(image_data):
-    """Decode a data-URL photo from the kiosk and write it to a temp file."""
-    header, encoded = image_data.split(",", 1)
-    image_bytes = base64.b64decode(encoded)
+MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+ALLOWED_CAPTURE_TYPES = {"image/jpeg": "jpg", "image/png": "png"}
 
+
+def _read_capture(request):
+    """
+    Get the kiosk photo from the request. Returns (capture, size_kb, error).
+
+    Kiosk pages send a JPEG file in the "photo" field (small, fast to upload).
+    A base64 data URL in "image" is still accepted so tablets still showing
+    an older, cached copy of the page keep working.
+    """
+    photo = request.FILES.get("photo")
+    if photo is not None:
+        if photo.size > MAX_CAPTURE_BYTES:
+            return None, None, "Image too large."
+        if photo.content_type not in ALLOWED_CAPTURE_TYPES:
+            return None, None, "Unsupported image type."
+        return photo, round(photo.size / 1024), None
+
+    image_data = request.POST.get("image")
+    if not image_data:
+        return None, None, "No image received."
+    if len(image_data) > MAX_CAPTURE_BYTES:
+        return None, None, "Image too large."
+    return image_data, round(len(image_data) / 1024), None
+
+
+def _save_capture(capture):
+    """Write the kiosk photo (uploaded file or data URL) to a temp file."""
     upload_dir = os.path.join(settings.MEDIA_ROOT, "attendance")
     os.makedirs(upload_dir, exist_ok=True)
 
-    ext = "jpg" if "image/jpeg" in header else "png"
+    if isinstance(capture, str):
+        header, encoded = capture.split(",", 1)
+        chunks = [base64.b64decode(encoded)]
+        ext = "jpg" if "image/jpeg" in header else "png"
+    else:
+        chunks = capture.chunks()
+        ext = ALLOWED_CAPTURE_TYPES[capture.content_type]
+
     image_path = os.path.join(upload_dir, f"{uuid.uuid4().hex}.{ext}")
 
     with open(image_path, "wb") as image_file:
-        image_file.write(image_bytes)
+        for chunk in chunks:
+            image_file.write(chunk)
 
     return image_path
 
@@ -53,12 +86,9 @@ class AttendanceView(View):
         )
 
     def post(self, request):
-        image_data = request.POST.get("image")
-        if not image_data:
-            return JsonResponse({"success": False, "message": "No image received."})
-
-        if len(image_data) > 8 * 1024 * 1024:
-            return JsonResponse({"success": False, "message": "Image too large."})
+        capture, image_kb, error = _read_capture(request)
+        if error:
+            return JsonResponse({"success": False, "message": error})
 
         if is_holiday():
             return JsonResponse({
@@ -67,12 +97,11 @@ class AttendanceView(View):
             })
 
         timer = ScanTimer("attendance")
-        image_kb = round(len(image_data) / 1024)
         outcome = "error"
         image_path = None
         try:
             with timer.step("save_image"):
-                image_path = _save_capture(image_data)
+                image_path = _save_capture(capture)
 
             result = mark_attendance(image_path, timer=timer)
 
@@ -356,18 +385,16 @@ class LabAttendanceView(View):
         if device is None:
             return JsonResponse({"success": False, "message": "This device is not registered for AI Lab."})
 
-        image_data = request.POST.get("image")
-        if not image_data:
-            return JsonResponse({"success": False, "message": "No image received."})
-        # ... same size check, holiday check, temp-file handling as AttendanceView ...
+        capture, image_kb, error = _read_capture(request)
+        if error:
+            return JsonResponse({"success": False, "message": error})
 
         timer = ScanTimer("lab")
-        image_kb = round(len(image_data) / 1024)
         outcome = "error"
         image_path = None
         try:
             with timer.step("save_image"):
-                image_path = _save_capture(image_data)
+                image_path = _save_capture(capture)
 
             result = mark_lab_attendance(image_path, device=device, timer=timer)
 
