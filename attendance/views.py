@@ -6,7 +6,7 @@ import csv
 import io
 from datetime import datetime
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views import View
 from django.shortcuts import redirect, get_object_or_404
@@ -21,6 +21,24 @@ from .models import Attendance, Device
 from batches.models import Batch
 from .models import Holiday
 from .forms import OOForm,HolidayForm, HolidayCSVForm
+from .timing import ScanTimer, log_client_timing
+
+
+def _save_capture(image_data):
+    """Decode a data-URL photo from the kiosk and write it to a temp file."""
+    header, encoded = image_data.split(",", 1)
+    image_bytes = base64.b64decode(encoded)
+
+    upload_dir = os.path.join(settings.MEDIA_ROOT, "attendance")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    ext = "jpg" if "image/jpeg" in header else "png"
+    image_path = os.path.join(upload_dir, f"{uuid.uuid4().hex}.{ext}")
+
+    with open(image_path, "wb") as image_file:
+        image_file.write(image_bytes)
+
+    return image_path
 
 
 class AttendanceView(View):
@@ -48,40 +66,39 @@ class AttendanceView(View):
                 "message": "Today is a holiday. Attendance cannot be marked."
             })
 
+        timer = ScanTimer("attendance")
+        image_kb = round(len(image_data) / 1024)
+        outcome = "error"
         image_path = None
         try:
-            header, encoded = image_data.split(",", 1)
-            image_bytes = base64.b64decode(encoded)
+            with timer.step("save_image"):
+                image_path = _save_capture(image_data)
 
-            upload_dir = os.path.join(settings.MEDIA_ROOT, "attendance")
-            os.makedirs(upload_dir, exist_ok=True)
-
-            filename = f"{uuid.uuid4().hex}.png"
-            image_path = os.path.join(upload_dir, filename)
-
-            with open(image_path, "wb") as image_file:
-                image_file.write(image_bytes)
-
-            result = mark_attendance(image_path)
+            result = mark_attendance(image_path, timer=timer)
 
             if result["success"]:
+                outcome = "marked"
                 return JsonResponse({
                     "success": True,
                     "student": str(result["student"]),
                     "confidence": float(result["attendance"].confidence_score),  # Decimal → float for JSON
                     "message": result["message"],
+                    "timing": timer.as_dict(),
                 })
 
-            return JsonResponse(result)
+            outcome = result.get("message", "failed")
+            return JsonResponse({**result, "timing": timer.as_dict()})
 
         except Exception as e:
-            return JsonResponse({"success": False, "message": str(e)})
+            outcome = f"error: {e}"
+            return JsonResponse({"success": False, "message": str(e), "timing": timer.as_dict()})
 
         finally:
             # Always remove the temp capture — even on exception. Honors
             # "Temporary Image Deletion" and prevents orphaned face images.
             if image_path and os.path.exists(image_path):
                 os.remove(image_path)
+            timer.log(outcome, image_kb=image_kb)
                 
 
 class OOListCreateView(LoginRequiredMixin, View):
@@ -344,33 +361,35 @@ class LabAttendanceView(View):
             return JsonResponse({"success": False, "message": "No image received."})
         # ... same size check, holiday check, temp-file handling as AttendanceView ...
 
+        timer = ScanTimer("lab")
+        image_kb = round(len(image_data) / 1024)
+        outcome = "error"
         image_path = None
         try:
-            header, encoded = image_data.split(",", 1)
-            image_bytes = base64.b64decode(encoded)
-            upload_dir = os.path.join(settings.MEDIA_ROOT, "attendance")
-            os.makedirs(upload_dir, exist_ok=True)
-            filename = f"{uuid.uuid4().hex}.png"
-            image_path = os.path.join(upload_dir, filename)
-            with open(image_path, "wb") as f:
-                f.write(image_bytes)
+            with timer.step("save_image"):
+                image_path = _save_capture(image_data)
 
-            result = mark_lab_attendance(image_path, device=device)
+            result = mark_lab_attendance(image_path, device=device, timer=timer)
 
             if result["success"]:
+                outcome = result["action"]
                 return JsonResponse({
                     "success": True,
                     "action": result["action"],          # check_in / check_out
                     "student": str(result["student"]),
                     "message": result["message"],
                     "duration": result.get("duration"),
+                    "timing": timer.as_dict(),
                 })
-            return JsonResponse(result)
+            outcome = result.get("message", "failed")
+            return JsonResponse({**result, "timing": timer.as_dict()})
         except Exception as e:
-            return JsonResponse({"success": False, "message": str(e)})
+            outcome = f"error: {e}"
+            return JsonResponse({"success": False, "message": str(e), "timing": timer.as_dict()})
         finally:
             if image_path and os.path.exists(image_path):
                 os.remove(image_path)
+            timer.log(outcome, image_kb=image_kb)
 
 
 class LabSetupView(View):
@@ -378,3 +397,18 @@ class LabSetupView(View):
     def get(self, request, token):
         device = get_object_or_404(Device, token=token, is_active=True)
         return render(request, "attendance/lab_setup.html", {"token": token, "device": device})
+
+
+class ScanTimingView(View):
+    """
+    The kiosk page posts its own side of a scan's timing here (photo
+    encoding, upload round trip, hold-still wait) so tablet scans can be
+    diagnosed from the server log. Logs only; stores nothing.
+    """
+
+    def post(self, request):
+        scan_id = request.POST.get("scan_id", "")
+        if not (len(scan_id) == 8 and all(c in "0123456789abcdef" for c in scan_id)):
+            return HttpResponse(status=400)
+        log_client_timing(scan_id, request.POST)
+        return HttpResponse(status=204)

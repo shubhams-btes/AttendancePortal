@@ -68,6 +68,41 @@ APP_DISPLAY_NAME = 'BTES Smart Attendance App'
 # the student stands close to a 640x480 camera. Restart the app after changing.
 FACE_DETECTION_SIZE = 640
 
+# Per-scan face timing lines (logger "attendance.timing"). They go to the
+# console (runserver window locally; `journalctl -u attendanceportal` on the
+# server) and, when the folder is writable, to logs/face_timing.log.
+_timing_handlers = {
+    "console": {"class": "logging.StreamHandler", "formatter": "timing"},
+}
+try:
+    (BASE_DIR / "logs").mkdir(exist_ok=True)
+    _timing_handlers["timing_file"] = {
+        "class": "logging.handlers.RotatingFileHandler",
+        "filename": str(BASE_DIR / "logs" / "face_timing.log"),
+        "maxBytes": 5 * 1024 * 1024,
+        "backupCount": 3,
+        "formatter": "timing",
+        "encoding": "utf-8",
+    }
+except OSError:
+    pass
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "timing": {"format": "%(asctime)s %(message)s"},
+    },
+    "handlers": _timing_handlers,
+    "loggers": {
+        "attendance.timing": {
+            "handlers": list(_timing_handlers),
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',

@@ -1,4 +1,5 @@
 import threading
+from contextlib import contextmanager
 
 import cv2
 import numpy as np
@@ -77,7 +78,15 @@ def invalidate_gallery():
 # Recognition
 # ==========================================================
 
-def recognize_face(image_path, threshold=0.65):
+class _NullTimer:
+    """Stand-in when the caller doesn't want timings."""
+
+    @contextmanager
+    def step(self, name):
+        yield
+
+
+def recognize_face(image_path, threshold=0.65, timer=None):
     """
     Compare the captured image with all registered students.
 
@@ -88,7 +97,10 @@ def recognize_face(image_path, threshold=0.65):
         message
     """
 
-    image = cv2.imread(str(image_path))
+    timer = timer or _NullTimer()
+
+    with timer.step("read_image"):
+        image = cv2.imread(str(image_path))
 
     if image is None:
 
@@ -98,7 +110,8 @@ def recognize_face(image_path, threshold=0.65):
             "message": "Unable to read image."
         }
 
-    faces = app.get(image)
+    with timer.step("detect_and_embed"):
+        faces = app.get(image)
 
     if len(faces) == 0:
 
@@ -119,24 +132,27 @@ def recognize_face(image_path, threshold=0.65):
     embedding = faces[0].embedding.astype(np.float32)
     embedding_norm = np.linalg.norm(embedding)
 
-    matrix, student_ids = _get_gallery()
+    with timer.step("load_gallery"):
+        matrix, student_ids = _get_gallery()
 
     if matrix is None or embedding_norm == 0:
         return {"success": False, "retry": False, "message": "Face not recognized."}
 
     # Cosine similarity against every registered face at once.
-    similarities = matrix @ (embedding / embedding_norm)
-    best = int(np.argmax(similarities))
-    best_similarity = float(similarities[best])
+    with timer.step("compare"):
+        similarities = matrix @ (embedding / embedding_norm)
+        best = int(np.argmax(similarities))
+        best_similarity = float(similarities[best])
 
     if best_similarity < threshold:
         return {"success": False, "retry": False, "message": "Face not recognized."}
 
-    best_student = (
-        Student.objects.select_related("batch")
-        .filter(pk=int(student_ids[best]))
-        .first()
-    )
+    with timer.step("fetch_student"):
+        best_student = (
+            Student.objects.select_related("batch")
+            .filter(pk=int(student_ids[best]))
+            .first()
+        )
 
     if best_student is None:
         # Student was deleted since the gallery was built.

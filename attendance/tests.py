@@ -94,3 +94,43 @@ class FaceMatcherTests(TestCase):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "No face detected.")
             with mock.patch.object(face_matcher.app, "get", return_value=[1, 2]):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "Multiple faces detected.")
+
+
+class ScanTimingTests(TestCase):
+
+    def setUp(self):
+        face_matcher.invalidate_gallery()
+
+    @mock.patch("attendance.views.is_holiday", return_value=False)
+    def test_scan_response_and_log_include_timing(self, _):
+        from django.urls import reverse
+        face = SimpleNamespace(embedding=_unit(1))
+        with mock.patch.object(face_matcher.app, "get", return_value=[face]), \
+             mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
+             self.assertLogs("attendance.timing", level="INFO") as logs:
+            resp = self.client.post(reverse("attendance:attendance"),
+                                    {"image": "data:image/png;base64,AAAA"})
+        timing = resp.json()["timing"]
+        self.assertEqual(len(timing["scan_id"]), 8)
+        for step in ("save_image", "read_image", "detect_and_embed", "load_gallery", "other"):
+            self.assertIn(step, timing)
+        self.assertIn(timing["scan_id"], logs.output[0])
+        self.assertIn("detect_and_embed=", logs.output[0])
+
+    def test_client_timing_logged(self):
+        from django.urls import reverse
+        with self.assertLogs("attendance.timing", level="INFO") as logs:
+            resp = self.client.post(reverse("attendance:scan_timing"), {
+                "scan_id": "abcd1234", "device": "ipad", "encode_ms": "180",
+                "round_trip_ms": "2400", "image_kb": "650", "junk": "x",
+            })
+        self.assertEqual(resp.status_code, 204)
+        line = logs.output[0]
+        self.assertIn("abcd1234 [client:ipad]", line)
+        self.assertIn("round_trip_ms=2400", line)
+        self.assertNotIn("junk", line)
+
+    def test_client_timing_rejects_bad_scan_id(self):
+        from django.urls import reverse
+        resp = self.client.post(reverse("attendance:scan_timing"), {"scan_id": "<script>"})
+        self.assertEqual(resp.status_code, 400)

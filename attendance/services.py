@@ -8,7 +8,7 @@ from students.models import Student
 from django.db import IntegrityError
 from batches.models import Batch
 
-def mark_attendance(image_path):
+def mark_attendance(image_path, timer=None):
     """
     Process attendance from a captured image.
 
@@ -21,7 +21,7 @@ def mark_attendance(image_path):
         }
     """
 
-    result = recognize_face(image_path)
+    result = recognize_face(image_path, timer=timer)
 
     if not result["success"]:
 
@@ -72,9 +72,9 @@ def mark_attendance(image_path):
         "attendance": attendance,
     }
     
-def mark_lab_attendance(image_path, device=None):
+def mark_lab_attendance(image_path, device=None, timer=None):
     """Lab scan: first scan = check in, second = check out. One session/day."""
-    result = recognize_face(image_path)
+    result = recognize_face(image_path, timer=timer)
     if not result["success"]:
         return result
 

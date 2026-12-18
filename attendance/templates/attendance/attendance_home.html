@@ -220,6 +220,8 @@ function playTone(freq, startMs, durMs, type = "sine"){
 
 let stream = null;
 let busy = false;            // true while a capture→server round-trip is in flight or showing result
+let holdStart = 0;          // when the current hold-still began (timing)
+let holdStillMs = 0;
 let presenceFrames = 0;      // consecutive "someone is there and still" frames
 let lastFrameData = null;
 let presenceTimer = null;
@@ -306,6 +308,7 @@ function startPresenceLoop(){
         const { present, moving } = detectPresence();
 
         if(present && !moving){
+            if(presenceFrames === 0) holdStart = performance.now();
             presenceFrames++;
             setDetection("Face detected — hold still");
             setScan("Hold Still", "Verifying your identity");
@@ -330,6 +333,7 @@ function startPresenceLoop(){
 /* ---- capture at full res + POST to server ---- */
 async function triggerCapture(){
     busy = true;
+    holdStillMs = performance.now() - holdStart;
     presenceFrames = 0;
 
     // Full-resolution capture for the server (not the tiny presence canvas)
@@ -353,11 +357,68 @@ async function triggerCapture(){
     await sendAttendance();
 }
 
+/* ---- scan timing: printed in the console and sent to the server log ---- */
+function detectDevice(){
+    const ua = navigator.userAgent;
+    if(/iPad/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ipad";
+    if(/iPhone/.test(ua)) return "iphone";
+    if(/Android/.test(ua)) return "android";
+    return "desktop";
+}
+
+function reportScanTiming(data, client){
+    const server = (data && data.timing) || {};
+    const r = v => Math.round(v);
+    const row = {
+        scan_id: server.scan_id || "-",
+        device: detectDevice(),
+        "hold still (ms)": r(client.hold_still_ms),
+        "encode photo (ms)": r(client.encode_ms),
+        "photo size (KB)": client.image_kb,
+        "round trip (ms)": r(client.round_trip_ms),
+        "server total (ms)": server.server_total_ms,
+        "network + upload (ms)": server.server_total_ms != null ? r(client.round_trip_ms - server.server_total_ms) : "-",
+        "camera": client.video_w + "x" + client.video_h,
+    };
+    console.log("[scan timing] " + (data && data.success ? "OK" : (data && data.message) || "failed"));
+    console.table(row);
+    const steps = Object.assign({}, server);
+    delete steps.scan_id; delete steps.server_total_ms;
+    console.table(steps);
+
+    if(!server.scan_id) return;
+    const body = new URLSearchParams({
+        scan_id: server.scan_id,
+        device: row.device,
+        hold_still_ms: r(client.hold_still_ms),
+        encode_ms: r(client.encode_ms),
+        round_trip_ms: r(client.round_trip_ms),
+        image_kb: client.image_kb,
+        video_w: client.video_w,
+        video_h: client.video_h,
+    });
+    fetch("{% url 'attendance:scan_timing' %}", {
+        method: "POST",
+        keepalive: true,
+        headers: { "X-CSRFToken": "{{ csrf_token }}" },
+        body: body,
+    }).catch(() => {});
+}
+
 async function sendAttendance(){
+    const encodeStart = performance.now();
     const image = captureCanvas.toDataURL("image/png");
+    const timing = {
+        hold_still_ms: holdStillMs,
+        encode_ms: performance.now() - encodeStart,
+        image_kb: Math.round(image.length / 1024),
+        video_w: captureCanvas.width,
+        video_h: captureCanvas.height,
+    };
     progressBar.style.width = "70%";
 
     try{
+        const fetchStart = performance.now();
         const response = await fetch("", {
             method: "POST",
             headers: {
@@ -367,6 +428,8 @@ async function sendAttendance(){
             body: new URLSearchParams({ image: image })
         });
         const data = await response.json();
+        timing.round_trip_ms = performance.now() - fetchStart;
+        reportScanTiming(data, timing);
         progressBar.style.width = "100%";
 
         if(data.success){
