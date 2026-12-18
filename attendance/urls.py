@@ -8,6 +8,7 @@ from .views import (
     HolidayAdminView, 
     HolidayDeleteView,
     LabAttendanceView,
+    LabExitView,
     LabSetupView,
     ScanTimingView,
 )
@@ -27,6 +28,7 @@ urlpatterns = [
     path("holidays/", HolidayAdminView.as_view(), name="holiday_admin"),
     path("holidays/<int:pk>/delete/", HolidayDeleteView.as_view(), name="holiday_delete"),
     path("lab/", LabAttendanceView.as_view(), name="lab_attendance"),
+    path("lab/exit/", LabExitView.as_view(), name="lab_exit"),
     path("lab/setup/<str:token>/", LabSetupView.as_view(), name="lab_setup"),
     path("scan-timing/", ScanTimingView.as_view(), name="scan_timing"),
 ]

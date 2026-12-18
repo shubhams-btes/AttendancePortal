@@ -1,4 +1,8 @@
-from datetime import date
+from datetime import date, datetime, timedelta
+
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
 from django.utils import timezone
 
 from .face_matcher import recognize_face
@@ -116,18 +120,103 @@ def mark_lab_attendance(image_path, device=None, timer=None):
         }
 
     elif existing.check_out_time is None:
-        # Second scan → CHECK OUT
-        existing.check_out_time = timezone.localtime().time()
-        existing.save(update_fields=["check_out_time"])
+        # Second scan: nothing is saved here. Too early → just say so;
+        # otherwise offer "Exit Lab" with a short-lived signed ticket that
+        # confirm_lab_check_out() redeems when the student taps the button.
+        minutes_in = _minutes_since(existing.check_in_time)
+        check_in = existing.check_in_time.strftime("%H:%M")
+        min_minutes = settings.LAB_MIN_SESSION_MINUTES
+        if minutes_in < min_minutes:
+            exit_after = (datetime.combine(today, existing.check_in_time)
+                          + timedelta(minutes=min_minutes)).strftime("%H:%M")
+            return {
+                "success": True,
+                "action": "in_lab",
+                "message": f"Already in AI Lab since {check_in}. You can exit after {exit_after}.",
+                "student": student,
+                "confidence": confidence,
+                "check_in": check_in,
+                "exit_after": exit_after,
+                "minutes_in": minutes_in,
+            }
         return {
             "success": True,
-            "action": "check_out",
-            "message": f"Checked out. Lab time: {existing.duration_minutes} min.",
+            "action": "confirm_check_out",
+            "message": f"In AI Lab since {check_in} ({minutes_in} min).",
             "student": student,
             "confidence": confidence,
-            "duration": existing.duration_minutes,
+            "check_in": check_in,
+            "minutes_in": minutes_in,
+            "ticket": _exit_signer().sign(_ticket_payload(existing, device)),
         }
 
     else:
         # Already checked out today → done (one session/day)
         return {"success": False, "message": "Your AI Lab session for today is already complete."}
+
+# ---- AI Lab exit confirmation -------------------------------------------
+
+_EXIT_SALT = "attendance.lab-exit"
+
+
+def _exit_signer():
+    return signing.TimestampSigner(salt=_EXIT_SALT)
+
+
+def _ticket_payload(lab, device):
+    device_id = device.pk if device is not None else 0
+    return f"{lab.pk}:{lab.student_id}:{lab.attendance_date.isoformat()}:{device_id}"
+
+
+def _minutes_since(check_in_time):
+    now = timezone.localtime()
+    start = datetime.combine(now.date(), check_in_time)
+    return max(0, int((now.replace(tzinfo=None) - start).total_seconds() // 60))
+
+
+def confirm_lab_check_out(ticket, device=None):
+    """
+    Save the check-out offered by a "confirm_check_out" scan. The ticket is
+    signed by the server, tied to that lab record, student, date and kiosk
+    device, and expires after LAB_EXIT_CONFIRM_SECONDS, so it can't be
+    replayed later or used to check out someone else.
+    """
+    from .models import LabAttendance
+
+    try:
+        payload = _exit_signer().unsign(
+            ticket or "", max_age=settings.LAB_EXIT_CONFIRM_SECONDS)
+    except signing.SignatureExpired:
+        return {"success": False, "message": "Exit timed out. Please scan again."}
+    except signing.BadSignature:
+        return {"success": False, "message": "Invalid exit request. Please scan again."}
+
+    try:
+        lab_id, student_id, day, device_id = payload.split(":")
+    except ValueError:
+        return {"success": False, "message": "Invalid exit request. Please scan again."}
+    if int(device_id) != (device.pk if device is not None else 0):
+        return {"success": False, "message": "Invalid exit request. Please scan again."}
+    if day != date.today().isoformat():
+        return {"success": False, "message": "Exit timed out. Please scan again."}
+
+    with transaction.atomic():
+        lab = (LabAttendance.objects.select_for_update()
+               .select_related("student")
+               .filter(pk=lab_id, student_id=student_id).first())
+        if lab is None:
+            return {"success": False, "message": "Lab session not found. Please scan again."}
+        if lab.check_out_time is not None:
+            return {"success": False, "message": "Your AI Lab session for today is already complete."}
+        if _minutes_since(lab.check_in_time) < settings.LAB_MIN_SESSION_MINUTES:
+            return {"success": False, "message": "It is too early to exit the AI Lab."}
+        lab.check_out_time = timezone.localtime().time()
+        lab.save(update_fields=["check_out_time"])
+
+    return {
+        "success": True,
+        "action": "check_out",
+        "message": f"Checked out. Lab time: {lab.duration_minutes} min.",
+        "student": lab.student,
+        "duration": lab.duration_minutes,
+    }

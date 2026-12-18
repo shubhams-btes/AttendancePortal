@@ -10,7 +10,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views import View
 from django.shortcuts import redirect, get_object_or_404
-from .services import mark_attendance, mark_lab_attendance
+from .services import confirm_lab_check_out, mark_attendance, mark_lab_attendance
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from accounts.views import AdminRequiredMixin
@@ -406,14 +406,20 @@ class LabAttendanceView(View):
 
             if result["success"]:
                 outcome = result["action"]
-                return JsonResponse({
+                # check_in / in_lab (too early to exit) / confirm_check_out
+                payload = {
                     "success": True,
-                    "action": result["action"],          # check_in / check_out
+                    "action": result["action"],
                     "student": str(result["student"]),
                     "message": result["message"],
-                    "duration": result.get("duration"),
                     "timing": timer.as_dict(),
-                })
+                }
+                for key in ("check_in", "exit_after", "minutes_in", "ticket"):
+                    if key in result:
+                        payload[key] = result[key]
+                if "ticket" in result:
+                    payload["confirm_seconds"] = settings.LAB_EXIT_CONFIRM_SECONDS
+                return JsonResponse(payload)
             outcome = result.get("message", "failed")
             return JsonResponse({**result, "timing": timer.as_dict()})
         except Exception as e:
@@ -423,6 +429,26 @@ class LabAttendanceView(View):
             if image_path and os.path.exists(image_path):
                 os.remove(image_path)
             timer.log(outcome, image_kb=image_kb)
+
+
+class LabExitView(View):
+    """The student tapped "Exit Lab" on the kiosk: redeem the scan's ticket."""
+
+    def post(self, request):
+        token = request.POST.get("device_token")
+        device = Device.objects.filter(token=token, is_active=True).first() if token else None
+        if device is None:
+            return JsonResponse({"success": False, "message": "This device is not registered for AI Lab."})
+        result = confirm_lab_check_out(request.POST.get("ticket"), device=device)
+        if result["success"]:
+            return JsonResponse({
+                "success": True,
+                "action": "check_out",
+                "student": str(result["student"]),
+                "message": result["message"],
+                "duration": result["duration"],
+            })
+        return JsonResponse(result)
 
 
 class LabSetupView(View):

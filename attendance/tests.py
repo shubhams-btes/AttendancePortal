@@ -281,3 +281,121 @@ class NetworkTimingTests(TestCase):
         line = logs.output[0]
         for part in ("first_byte_ms=1100", "connect_ms=0", "new_connection=0", "download_ms=3"):
             self.assertIn(part, line)
+
+
+class LabExitConfirmationTests(TestCase):
+    """AI Lab: no check-out before the minimum time; exit needs a tap."""
+
+    def setUp(self):
+        from datetime import datetime, time
+        from django.utils import timezone as tz
+        from .models import Device, LabAttendance
+        self.LabAttendance = LabAttendance
+        course = Course.objects.create(course_name="AI")
+        batch = Batch.objects.create(
+            batch_code="L1", course=course,
+            start_date=date.today() - timedelta(days=10),
+            end_date=date.today() + timedelta(days=10),
+            status=Batch.Status.ACTIVE,
+        )
+        self.student = Student.objects.create(
+            first_name="Lab", last_name="User", email="lab@example.com",
+            phone="8111111111", batch=batch, status=Student.Status.ACTIVE,
+        )
+        self.device = Device.objects.create(name="Lab iPad", token="tok-1")
+        self.other_device = Device.objects.create(name="Other", token="tok-2")
+        self.now = tz.make_aware(datetime.combine(date.today(), time(12, 0)))
+        patches = [
+            mock.patch("attendance.services.timezone.localtime", return_value=self.now),
+            mock.patch("attendance.services.is_holiday", return_value=False),
+            mock.patch("attendance.services.recognize_face", return_value={
+                "success": True, "student": self.student, "confidence": 90.0}),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _checked_in_at(self, hh, mm):
+        from datetime import time
+        return self.LabAttendance.objects.create(
+            student=self.student, attendance_date=date.today(),
+            check_in_time=time(hh, mm), device=self.device)
+
+    def _scan(self):
+        from .services import mark_lab_attendance
+        return mark_lab_attendance("x.jpg", device=self.device)
+
+    def _confirm(self, ticket, token="tok-1"):
+        from django.urls import reverse
+        return self.client.post(reverse("attendance:lab_exit"),
+                                {"ticket": ticket, "device_token": token}).json()
+
+    def test_first_scan_checks_in(self):
+        self.assertEqual(self._scan()["action"], "check_in")
+        self.assertTrue(self.LabAttendance.objects.filter(student=self.student).exists())
+
+    def test_scan_before_minimum_time_does_not_check_out(self):
+        lab = self._checked_in_at(11, 30)            # 30 min, minimum is 50
+        result = self._scan()
+        self.assertEqual(result["action"], "in_lab")
+        self.assertEqual(result["exit_after"], "12:20")
+        self.assertNotIn("ticket", result)
+        lab.refresh_from_db()
+        self.assertIsNone(lab.check_out_time)
+
+    def test_scan_after_minimum_time_only_offers_exit(self):
+        lab = self._checked_in_at(11, 0)
+        result = self._scan()
+        self.assertEqual(result["action"], "confirm_check_out")
+        self.assertEqual(result["minutes_in"], 60)
+        lab.refresh_from_db()
+        self.assertIsNone(lab.check_out_time)    # nothing saved until the tap
+
+    def test_confirm_checks_out_once(self):
+        lab = self._checked_in_at(11, 0)
+        ticket = self._scan()["ticket"]
+        body = self._confirm(ticket)
+        self.assertTrue(body["success"])
+        self.assertEqual(body["duration"], 60)
+        lab.refresh_from_db()
+        self.assertIsNotNone(lab.check_out_time)
+        again = self._confirm(ticket)
+        self.assertFalse(again["success"])
+        self.assertIn("already complete", again["message"])
+
+    def test_ticket_from_another_device_rejected(self):
+        lab = self._checked_in_at(11, 0)
+        ticket = self._scan()["ticket"]
+        self.assertFalse(self._confirm(ticket, token="tok-2")["success"])
+        lab.refresh_from_db()
+        self.assertIsNone(lab.check_out_time)
+
+    def test_unregistered_device_rejected(self):
+        self._checked_in_at(11, 0)
+        ticket = self._scan()["ticket"]
+        body = self._confirm(ticket, token="nope")
+        self.assertIn("not registered", body["message"])
+
+    def test_tampered_ticket_rejected(self):
+        lab = self._checked_in_at(11, 0)
+        ticket = self._scan()["ticket"]
+        self.assertFalse(self._confirm(ticket[:-1] + ("A" if ticket[-1] != "A" else "B"))["success"])
+        lab.refresh_from_db()
+        self.assertIsNone(lab.check_out_time)
+
+    def test_expired_ticket_rejected(self):
+        from django.test import override_settings
+        lab = self._checked_in_at(11, 0)
+        ticket = self._scan()["ticket"]
+        with override_settings(LAB_EXIT_CONFIRM_SECONDS=-1):
+            body = self._confirm(ticket)
+        self.assertFalse(body["success"])
+        self.assertIn("timed out", body["message"])
+        lab.refresh_from_db()
+        self.assertIsNone(lab.check_out_time)
+
+    def test_lab_page_has_exit_prompt(self):
+        from django.urls import reverse
+        html = self.client.get(reverse("attendance:lab_attendance")).content.decode()
+        self.assertIn('id="exitPrompt"', html)
+        self.assertIn(reverse("attendance:lab_exit"), html)

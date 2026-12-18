@@ -74,6 +74,13 @@ FACE_DETECTION_SIZE = 320
 # similar size are still rejected as "Multiple faces detected".
 FACE_DOMINANT_RATIO = 2.0
 
+# AI Lab kiosk. A scan within LAB_MIN_SESSION_MINUTES of check-in does not
+# check the student out (stops accidental double scans giving 0-minute
+# sessions). After that, a scan only offers "Exit Lab"; check-out is saved
+# when the student taps it within LAB_EXIT_CONFIRM_SECONDS.
+LAB_MIN_SESSION_MINUTES = 1
+LAB_EXIT_CONFIRM_SECONDS = 30
+
 # Per-scan face timing lines (logger "attendance.timing"). They go to the
 # console (runserver window locally; `journalctl -u attendanceportal` on the
 # server) and, when the folder is writable, to logs/face_timing.log.

@@ -11,6 +11,36 @@
     <title>Attendance | BTES</title>
 
     <link href="{% static 'students/css/attendance.css' %}?v=2" rel="stylesheet">
+    <style>
+        /* "Exit Lab?" prompt, drawn over the camera so the kiosk never scrolls */
+        .exit-prompt{
+            position:absolute;inset:0;z-index:20;display:none;
+            align-items:center;justify-content:center;
+            background:rgba(8,20,40,.72);backdrop-filter:blur(2px);
+        }
+        .exit-prompt.show{display:flex;}
+        .exit-card{
+            width:min(88%,420px);background:#fff;border-radius:18px;
+            padding:22px 22px 18px;text-align:center;
+            box-shadow:0 18px 40px rgba(0,0,0,.35);font-family:inherit;
+        }
+        .exit-card .exit-verified{
+            display:inline-flex;align-items:center;gap:6px;
+            color:#15803d;font-weight:700;font-size:14px;letter-spacing:.3px;
+        }
+        .exit-card h3{margin:8px 0 4px;font-size:24px;color:#0b1f3a;}
+        .exit-card p{margin:0 0 16px;color:#475569;font-size:15px;}
+        .exit-actions{display:flex;gap:12px;}
+        .exit-actions button{
+            flex:1;min-height:56px;border:0;border-radius:12px;
+            font-size:18px;font-weight:700;cursor:pointer;
+        }
+        .exit-actions .btn-exit{background:#dc2626;color:#fff;}
+        .exit-actions .btn-cancel{background:#e2e8f0;color:#0b1f3a;}
+        .exit-actions button:disabled{opacity:.6;cursor:default;}
+        .exit-timer{height:4px;margin-top:14px;background:#e2e8f0;border-radius:4px;overflow:hidden;}
+        .exit-timer div{height:100%;width:100%;background:#94a3b8;transform-origin:left;}
+    </style>
 
 </head>
 
@@ -97,6 +127,20 @@
                 <div class="scan-line"></div>
 
                 <div class="stage-progress"><div id="progressBar"></div></div>
+
+                <!-- Exit confirmation (shown only after the minimum lab time) -->
+                <div class="exit-prompt" id="exitPrompt" role="dialog" aria-modal="true" aria-labelledby="exitName">
+                    <div class="exit-card">
+                        <div class="exit-verified">&#10003; Verified</div>
+                        <h3 id="exitName"></h3>
+                        <p id="exitInfo"></p>
+                        <div class="exit-actions">
+                            <button type="button" class="btn-cancel" id="exitCancelBtn">Cancel</button>
+                            <button type="button" class="btn-exit" id="exitConfirmBtn">Exit Lab</button>
+                        </div>
+                        <div class="exit-timer"><div id="exitTimerBar"></div></div>
+                    </div>
+                </div>
 
             </div>
         </div>
@@ -514,11 +558,21 @@ async function sendAttendance(){
                 setRecognition("Verified");
                 setAttendance("Checked In \u2713 " + data.student, "ok");
                 speak(`Welcome ${data.student}. Checked in to AI Lab.`);
-            } else {  // check_out
-                setScan("Checked Out", data.student + " — " + data.duration + " min");
+            } else if (data.action === "in_lab") {
+                // Scanned again before the minimum lab time: nothing saved.
+                setScan("Already in Lab", data.message);
                 setRecognition("Verified");
-                setAttendance("Checked Out \u2713 " + data.duration + " min", "ok");
-                speak(`Goodbye ${data.student}. You spent ${data.duration} minutes in the lab.`);
+                setAttendance("In lab since " + data.check_in, "ok");
+                speak(`${data.student}, you are already checked in. You can exit after ${data.exit_after}.`);
+                resetAfter(4000);
+                return;
+            } else if (data.action === "confirm_check_out") {
+                setRecognition("Verified");
+                showExitPrompt(data);
+                return;
+            } else {  // check_out (older server)
+                showCheckedOut(data);
+                return;
             }
             beepSuccess();
             cameraStage.classList.add("flash-ok");
@@ -550,6 +604,100 @@ async function sendAttendance(){
         resetAfter(3500);
     }
 }
+
+/* ---- "Exit Lab?" prompt ----
+   Check-out is saved only when the student taps Exit Lab. If nobody taps
+   within EXIT_PROMPT_SECONDS (e.g. someone just walked past) it cancels. */
+const EXIT_PROMPT_SECONDS = 8;
+const exitPrompt = document.getElementById("exitPrompt");
+const exitConfirmBtn = document.getElementById("exitConfirmBtn");
+const exitCancelBtn = document.getElementById("exitCancelBtn");
+const exitTimerBar = document.getElementById("exitTimerBar");
+let exitTicket = null;
+let exitTimeout = null;
+
+function showExitPrompt(data){
+    exitTicket = data.ticket;
+    document.getElementById("exitName").textContent = data.student;
+    document.getElementById("exitInfo").textContent =
+        "In AI Lab since " + data.check_in + " (" + data.minutes_in + " min)";
+    exitConfirmBtn.disabled = false;
+    exitCancelBtn.disabled = false;
+    exitConfirmBtn.textContent = "Exit Lab";
+    setScan("Verified", "Tap Exit Lab to check out");
+    setAttendance("Waiting for confirmation");
+    exitTimerBar.style.transition = "none";
+    exitTimerBar.style.transform = "scaleX(1)";
+    exitPrompt.classList.add("show");
+    void exitTimerBar.offsetWidth;   // restart the shrinking bar
+    exitTimerBar.style.transition = "transform " + EXIT_PROMPT_SECONDS + "s linear";
+    exitTimerBar.style.transform = "scaleX(0)";
+    speak(`${data.student}, tap Exit Lab to check out.`);
+    clearTimeout(exitTimeout);
+    exitTimeout = setTimeout(() => cancelExit("Exit not confirmed"), EXIT_PROMPT_SECONDS * 1000);
+}
+
+function hideExitPrompt(){
+    clearTimeout(exitTimeout);
+    exitTimeout = null;
+    exitTicket = null;
+    exitPrompt.classList.remove("show");
+}
+
+function cancelExit(reason){
+    if (!exitPrompt.classList.contains("show")) return;
+    hideExitPrompt();
+    setScan("Cancelled", reason + " \u2014 still checked in");
+    setAttendance("Still checked in");
+    resetAfter(1500);
+}
+
+function showCheckedOut(data){
+    setScan("Checked Out", data.student + " \u2014 " + data.duration + " min");
+    setRecognition("Verified");
+    setAttendance("Checked Out \u2713 " + data.duration + " min", "ok");
+    speak(`Goodbye ${data.student}. You spent ${data.duration} minutes in the lab.`);
+    beepSuccess();
+    cameraStage.classList.add("flash-ok");
+    setTimeout(() => cameraStage.classList.remove("flash-ok"), 1000);
+    resetAfter(3500);
+}
+
+exitCancelBtn.addEventListener("click", () => cancelExit("Cancelled"));
+
+exitConfirmBtn.addEventListener("click", async () => {
+    if (!exitTicket) return;
+    const ticket = exitTicket;
+    clearTimeout(exitTimeout);
+    exitConfirmBtn.disabled = true;
+    exitCancelBtn.disabled = true;
+    exitConfirmBtn.textContent = "Saving\u2026";
+    const form = new FormData();
+    form.append("ticket", ticket);
+    form.append("device_token", DEVICE_TOKEN);
+    let data;
+    try {
+        const res = await fetch("{% url 'attendance:lab_exit' %}", {
+            method: "POST",
+            body: form,
+            headers: { "X-CSRFToken": "{{ csrf_token }}" },
+            credentials: "same-origin",
+        });
+        data = await res.json();
+    } catch (e) {
+        data = { success: false, message: "Unable to reach the server" };
+    }
+    hideExitPrompt();
+    if (data.success) {
+        showCheckedOut(data);
+    } else {
+        setScan("Not Checked Out", data.message);
+        setAttendance(data.message, "bad");
+        beepError();
+        speak(data.message);
+        resetAfter(3500);
+    }
+});
 
 /* Transient retry → un-freeze, keep looping, no full reset */
 function resumeScanning(){
