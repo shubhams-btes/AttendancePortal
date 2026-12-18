@@ -95,7 +95,6 @@
                 <div class="corner bl"></div><div class="corner br"></div>
 
                 <div class="scan-line"></div>
-                <div id="countdown">3</div>
 
                 <div class="stage-progress"><div id="progressBar"></div></div>
 
@@ -228,18 +227,15 @@ let stream = null;
 let busy = false;            // true while a capture→server round-trip is in flight or showing result
 let holdStart = 0;          // when the current hold-still began (timing)
 let holdStillMs = 0;
-let presenceFrames = 0;      // consecutive "someone is there and still" frames
 let lastFrameData = null;
 let presenceTimer = null;
 
-const REQUIRED_STILL_MS = 2000;   // hold ~2s before capture (your spec)
 const CHECK_INTERVAL_MS = 200;    // presence check cadence
-const REQUIRED_FRAMES = REQUIRED_STILL_MS / CHECK_INTERVAL_MS;  // = 10 frames
+const STILL_CHECKS_TO_CAPTURE = 2; // consecutive still checks before capture (~0.2-0.4 s)
 
 const video               = document.getElementById("video");
 const freezeCanvas        = document.getElementById("freezeCanvas");
 const captureCanvas       = document.getElementById("captureCanvas");
-const countdown           = document.getElementById("countdown");
 const progressBar         = document.getElementById("progressBar");
 const faceBox             = document.getElementById("faceBox");
 const cameraStage         = document.getElementById("cameraStage");
@@ -307,39 +303,10 @@ function detectPresence(){
     return { present, moving };
 }
 
-function startPresenceLoop(){
-    presenceTimer = setInterval(() => {
-        if(busy) return;
-
-        const { present, moving } = detectPresence();
-
-        if(present && !moving){
-            presenceFrames++;
-            setDetection("Face detected — hold still");
-            setScan("Hold Still", "Verifying your identity");
-            faceBox.classList.add("locked");
-
-            if(presenceFrames >= REQUIRED_FRAMES){
-                triggerCapture();
-            }
-        } else {
-            presenceFrames = 0;
-            faceBox.classList.remove("locked");
-            if(present && moving){
-                setDetection("Hold still...");
-            } else {
-                setDetection("Waiting for someone...");
-                setScan("Ready to Scan", "Step in front of the camera");
-            }
-        }
-    }, CHECK_INTERVAL_MS);
-}
-
 /* ---- capture at full res + POST to server ---- */
 async function triggerCapture(){
     busy = true;
     holdStillMs = performance.now() - holdStart;
-    presenceFrames = 0;
 
     // Full-resolution capture for the server (not the tiny presence canvas)
     captureCanvas.width  = video.videoWidth;
@@ -535,12 +502,14 @@ function resetAfter(ms){
         setRecognition("Ready to verify");
         setAttendance("Not Marked");
         lastFrameData = null;
-        presenceFrames = 0;
         busy = false;
     }, ms);
 }
 
-let countdownActive = false;
+/* ---- presence loop: capture as soon as someone is in frame and still ----
+   No 3-2-1 timer. A short stillness check (STILL_CHECKS_TO_CAPTURE x
+   CHECK_INTERVAL_MS, ~0.2-0.4 s) avoids sending a motion-blurred photo. */
+let stillChecks = 0;
 
 function startPresenceLoop(){
     presenceTimer = setInterval(() => {
@@ -549,47 +518,23 @@ function startPresenceLoop(){
         const { present, moving } = detectPresence();
 
         if(present && !moving){
+            if(stillChecks === 0) holdStart = performance.now();   // timing
+            stillChecks++;
             faceBox.classList.add("locked");
-            if(!countdownActive){
-                startCountdown();   // begin visible 3-2-1
+            setDetection("Face detected");
+            setScan("Hold Still", "Capturing...");
+
+            if(stillChecks >= STILL_CHECKS_TO_CAPTURE){
+                stillChecks = 0;
+                triggerCapture();
             }
         } else {
-            // Moved or left → cancel any running countdown
-            if(countdownActive){ cancelCountdown(); }
+            stillChecks = 0;
             faceBox.classList.remove("locked");
             setDetection(present ? "Hold still..." : "Waiting for someone...");
             setScan("Ready to Scan", present ? "Hold still" : "Step in front of the camera");
         }
     }, CHECK_INTERVAL_MS);
-}
-
-function startCountdown(){
-    countdownActive = true;
-    holdStart = performance.now();   // timing: countdown start -> capture
-    setDetection("Face detected");
-    setScan("Hold Still", "Capturing in...");
-    let seconds = 3;
-    countdown.style.display = "block";
-    countdown.textContent = seconds;
-
-    window._countdownTimer = setInterval(() => {
-        seconds--;
-        if(seconds <= 0){
-            clearInterval(window._countdownTimer);
-            countdown.style.display = "none";
-            countdownActive = false;
-            triggerCapture();
-        } else {
-            countdown.textContent = seconds;
-        }
-    }, 700);   // ~2.1s total for 3→0, matches your 2s stillness spec
-}
-
-function cancelCountdown(){
-    clearInterval(window._countdownTimer);
-    countdown.style.display = "none";
-    countdownActive = false;
-    faceBox.classList.remove("locked");
 }
 
 startCamera();

@@ -68,6 +68,11 @@ APP_DISPLAY_NAME = 'BTES Smart Attendance App'
 # the student stands close to a 640x480 camera. Restart the app after changing.
 FACE_DETECTION_SIZE = 640
 
+# When a scan finds several faces, use the largest one if its area is at least
+# this many times the next largest (someone in the background). Faces of
+# similar size are still rejected as "Multiple faces detected".
+FACE_DOMINANT_RATIO = 2.0
+
 # Per-scan face timing lines (logger "attendance.timing"). They go to the
 # console (runserver window locally; `journalctl -u attendanceportal` on the
 # server) and, when the folder is writable, to logs/face_timing.log.

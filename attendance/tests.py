@@ -16,6 +16,14 @@ def _unit(seed):
     return v / np.linalg.norm(v)
 
 
+def _face(embedding, size):
+    """Fake insightface face: a size x size box and an embedding."""
+    return SimpleNamespace(
+        embedding=np.asarray(embedding, dtype=np.float32),
+        bbox=np.array([0, 0, size, size], dtype=np.float32),
+    )
+
+
 class FaceMatcherTests(TestCase):
 
     def setUp(self):
@@ -92,8 +100,31 @@ class FaceMatcherTests(TestCase):
         with mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))):
             with mock.patch.object(face_matcher.app, "get", return_value=[]):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "No face detected.")
-            with mock.patch.object(face_matcher.app, "get", return_value=[1, 2]):
+            two_similar = [_face(_unit(0), 200), _face(_unit(1), 180)]
+            with mock.patch.object(face_matcher.app, "get", return_value=two_similar):
                 self.assertEqual(face_matcher.recognize_face("x")["message"], "Multiple faces detected.")
+
+    def _scan_faces(self, faces):
+        with mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
+             mock.patch.object(face_matcher.app, "get", return_value=faces):
+            return face_matcher.recognize_face("unused.png")
+
+    def test_largest_face_used_when_clearly_bigger(self):
+        # Student close to the camera (200px) with someone behind (100px).
+        result = self._scan_faces([_face(_unit(999), 100), _face(_unit(3), 200)])
+        self.assertTrue(result["success"])
+        self.assertEqual(result["student"], self.students[3])
+
+    def test_background_face_alone_does_not_matter(self):
+        # Even if the background person is registered, the big face wins.
+        result = self._scan_faces([_face(_unit(1), 90), _face(_unit(2), 220)])
+        self.assertEqual(result["student"], self.students[2])
+
+    def test_similar_sized_faces_still_rejected(self):
+        # 200px vs 160px -> area ratio 1.56 < 2.0
+        result = self._scan_faces([_face(_unit(1), 200), _face(_unit(2), 160)])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["message"], "Multiple faces detected.")
 
 
 class ScanTimingTests(TestCase):

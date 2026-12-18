@@ -2,6 +2,7 @@ import threading
 from contextlib import contextmanager
 
 import cv2
+from django.conf import settings
 import numpy as np
 from django.db.models import Count, Max
 
@@ -78,6 +79,30 @@ def invalidate_gallery():
 # Recognition
 # ==========================================================
 
+def _face_area(face):
+    x1, y1, x2, y2 = face.bbox[:4]
+    return max(float(x2 - x1), 0.0) * max(float(y2 - y1), 0.0)
+
+
+def _pick_face(faces):
+    """
+    The student stands close to the kiosk, so their face is the biggest in the
+    frame. Use it when it is clearly bigger (by FACE_DOMINANT_RATIO in area)
+    than every other face, so people in the background don't block the scan.
+    Returns None when two faces are similar in size (genuinely ambiguous).
+    """
+    if len(faces) == 1:
+        return faces[0]
+
+    ranked = sorted(faces, key=_face_area, reverse=True)
+    ratio = getattr(settings, "FACE_DOMINANT_RATIO", 2.0)
+
+    if _face_area(ranked[0]) >= ratio * _face_area(ranked[1]):
+        return ranked[0]
+
+    return None
+
+
 class _NullTimer:
     """Stand-in when the caller doesn't want timings."""
 
@@ -121,7 +146,9 @@ def recognize_face(image_path, threshold=0.65, timer=None):
             "message": "No face detected."
         }
 
-    if len(faces) > 1:
+    face = _pick_face(faces)
+
+    if face is None:
 
         return {
             "success": False,
@@ -129,7 +156,7 @@ def recognize_face(image_path, threshold=0.65, timer=None):
             "message": "Multiple faces detected."
         }
 
-    embedding = faces[0].embedding.astype(np.float32)
+    embedding = face.embedding.astype(np.float32)
     embedding_norm = np.linalg.norm(embedding)
 
     with timer.step("load_gallery"):
