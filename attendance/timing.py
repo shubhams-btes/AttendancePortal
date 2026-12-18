@@ -8,11 +8,41 @@ upload/round trip) back to /attendance/scan-timing/ so tablet scans can be
 diagnosed from the server log alone.
 """
 import logging
+import re
 import time
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 
 logger = logging.getLogger("attendance.timing")
+
+
+def _read_build_id():
+    """
+    Short git commit of the running code (read once at startup), so each log
+    line shows which version handled the scan. The deploy does
+    `git reset --hard origin/main`, so .git is present on the server.
+    """
+    try:
+        git_dir = Path(__file__).resolve().parent.parent / ".git"
+        head = (git_dir / "HEAD").read_text().strip()
+        if not head.startswith("ref:"):
+            return head[:7]
+        ref = head.split(" ", 1)[1].strip()
+        ref_file = git_dir / ref
+        if ref_file.exists():
+            return ref_file.read_text().strip()[:7]
+        packed = git_dir / "packed-refs"
+        if packed.exists():
+            for line in packed.read_text().splitlines():
+                if line.endswith(" " + ref):
+                    return line.split(" ", 1)[0][:7]
+    except OSError:
+        pass
+    return "unknown"
+
+
+BUILD_ID = _read_build_id()
 
 
 class ScanTimer:
@@ -21,6 +51,7 @@ class ScanTimer:
         self.kind = kind                    # "attendance" or "lab"
         self.scan_id = uuid.uuid4().hex[:8]
         self.steps = {}                     # step name -> ms
+        self.notes = {}                     # extra facts for the log only
         self._start = time.perf_counter()
 
     @contextmanager
@@ -30,6 +61,10 @@ class ScanTimer:
             yield
         finally:
             self.steps[name] = round((time.perf_counter() - start) * 1000, 1)
+
+    def note(self, key, value):
+        """Record a fact for the server log (never sent to the browser)."""
+        self.notes[key] = value
 
     @property
     def total_ms(self):
@@ -50,9 +85,10 @@ class ScanTimer:
         total, steps = self._with_other()
         parts = " ".join(f"{k}={v}ms" for k, v in steps.items())
         size = f" image={image_kb}KB" if image_kb is not None else ""
+        notes = "".join(f" {k}={v}" for k, v in self.notes.items())
         logger.info(
-            "scan %s [%s] server_total=%sms %s%s outcome=%r",
-            self.scan_id, self.kind, total, parts, size, outcome,
+            "scan %s [%s] build=%s server_total=%sms %s%s%s outcome=%r",
+            self.scan_id, self.kind, BUILD_ID, total, parts, size, notes, outcome,
         )
 
 
@@ -60,7 +96,9 @@ class ScanTimer:
 CLIENT_FIELDS = (
     "hold_still_ms",    # person detected -> photo taken
     "encode_ms",        # canvas -> image data URL
-    "round_trip_ms",    # fetch sent -> JSON parsed (upload + server + download)
+    "round_trip_ms",    # request sent -> JSON parsed (upload + server + download)
+    "upload_ms",        # request sent -> photo fully uploaded
+    "response_ms",      # photo uploaded -> reply received (server + download)
     "image_kb",
     "video_w",
     "video_h",
@@ -82,4 +120,14 @@ def log_client_timing(scan_id, data):
 
     # iPad Safari reports a Mac user agent, so the page detects the device.
     device = data.get("device") if data.get("device") in DEVICES else "unknown"
+
+    # Which version of the page the tablet is running; a mismatch means it is
+    # showing an old cached copy and needs a reload.
+    page_build = data.get("page_build", "")
+    if not re.fullmatch(r"[0-9a-f]{7}|unknown", page_build or ""):
+        page_build = "missing"
+    if page_build != BUILD_ID:
+        page_build += " (STALE PAGE - reload the tablet)"
+    parts.append(f"page_build={page_build}")
+
     logger.info("scan %s [client:%s] %s", scan_id, device, " ".join(parts))

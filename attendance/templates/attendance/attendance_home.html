@@ -348,7 +348,38 @@ function dataUrlToBlob(dataUrl){
     return new Blob([bytes], { type: mime });
 }
 
+/* ---- send the photo, timing the upload separately from the reply ----
+   XMLHttpRequest (not fetch) because only XHR reports when the upload
+   itself has finished. */
+function postWithTiming(url, form){
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const start = performance.now();
+        let uploadDone = null;
+        xhr.upload.onload = () => { uploadDone = performance.now(); };
+        xhr.onload = () => {
+            const end = performance.now();
+            let data;
+            try { data = JSON.parse(xhr.responseText); }
+            catch(e){ reject(e); return; }
+            resolve({
+                data: data,
+                total_ms: end - start,
+                upload_ms: uploadDone !== null ? uploadDone - start : null,
+                response_ms: uploadDone !== null ? end - uploadDone : null,
+            });
+        };
+        xhr.onerror = () => reject(new Error("network error"));
+        xhr.ontimeout = () => reject(new Error("timeout"));
+        xhr.open("POST", url);
+        xhr.setRequestHeader("X-CSRFToken", "{{ csrf_token }}");
+        xhr.send(form);
+    });
+}
+
 /* ---- scan timing: printed in the console and sent to the server log ---- */
+const PAGE_BUILD = "{{ APP_BUILD }}";   // git commit this page was served from
+
 function detectDevice(){
     const ua = navigator.userAgent;
     if(/iPad/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ipad";
@@ -359,7 +390,7 @@ function detectDevice(){
 
 function reportScanTiming(data, client){
     const server = (data && data.timing) || {};
-    const r = v => Math.round(v);
+    const r = v => (v === null || v === undefined) ? "" : Math.round(v);
     const row = {
         scan_id: server.scan_id || "-",
         device: detectDevice(),
@@ -367,9 +398,12 @@ function reportScanTiming(data, client){
         "encode photo (ms)": r(client.encode_ms),
         "photo size (KB)": client.image_kb,
         "round trip (ms)": r(client.round_trip_ms),
+        "upload (ms)": r(client.upload_ms),
+        "reply (ms)": r(client.response_ms),
         "server total (ms)": server.server_total_ms,
         "network + upload (ms)": server.server_total_ms != null ? r(client.round_trip_ms - server.server_total_ms) : "-",
         "camera": client.video_w + "x" + client.video_h,
+        "page build": PAGE_BUILD,
     };
     console.log("[scan timing] " + (data && data.success ? "OK" : (data && data.message) || "failed"));
     console.table(row);
@@ -384,6 +418,9 @@ function reportScanTiming(data, client){
         hold_still_ms: r(client.hold_still_ms),
         encode_ms: r(client.encode_ms),
         round_trip_ms: r(client.round_trip_ms),
+        upload_ms: r(client.upload_ms),
+        response_ms: r(client.response_ms),
+        page_build: PAGE_BUILD,
         image_kb: client.image_kb,
         video_w: client.video_w,
         video_h: client.video_h,
@@ -411,16 +448,11 @@ async function sendAttendance(){
     progressBar.style.width = "70%";
 
     try{
-        const fetchStart = performance.now();
-        const response = await fetch("", {
-            method: "POST",
-            headers: {
-                "X-CSRFToken": "{{ csrf_token }}"
-            },
-            body: form
-        });
-        const data = await response.json();
-        timing.round_trip_ms = performance.now() - fetchStart;
+        const sent = await postWithTiming("", form);
+        const data = sent.data;
+        timing.round_trip_ms = sent.total_ms;
+        timing.upload_ms = sent.upload_ms;
+        timing.response_ms = sent.response_ms;
         reportScanTiming(data, timing);
         progressBar.style.width = "100%";
 

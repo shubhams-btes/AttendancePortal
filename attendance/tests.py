@@ -200,3 +200,58 @@ class CaptureUploadTests(TestCase):
 
     def test_no_image(self):
         self.assertEqual(self._post({}).json()["message"], "No image received.")
+
+
+class BuildAndMatchLoggingTests(TestCase):
+
+    def setUp(self):
+        face_matcher.invalidate_gallery()
+
+    def _client_log(self, **extra):
+        from django.urls import reverse
+        with self.assertLogs("attendance.timing", level="INFO") as logs:
+            self.client.post(reverse("attendance:scan_timing"), {
+                "scan_id": "abcd1234", "device": "ipad",
+                "upload_ms": "900", "response_ms": "450", **extra,
+            })
+        return logs.output[0]
+
+    def test_current_page_build_not_flagged(self):
+        from .timing import BUILD_ID
+        line = self._client_log(page_build=BUILD_ID)
+        self.assertIn(f"page_build={BUILD_ID}", line)
+        self.assertNotIn("STALE", line)
+        self.assertIn("upload_ms=900", line)
+        self.assertIn("response_ms=450", line)
+
+    def test_old_page_flagged_stale(self):
+        self.assertIn("STALE PAGE", self._client_log(page_build="0000000"))
+        self.assertIn("page_build=missing", self._client_log())
+
+    @mock.patch("attendance.views.is_holiday", return_value=False)
+    def test_failed_match_logs_best_score_and_build(self, _):
+        from django.urls import reverse
+        from .timing import BUILD_ID
+        course = Course.objects.create(course_name="AI")
+        batch = Batch.objects.create(
+            batch_code="B9", course=course, start_date=date.today(),
+            end_date=date.today() + timedelta(days=5), status=Batch.Status.ACTIVE,
+        )
+        st = Student.objects.create(
+            first_name="Z", last_name="Z", email="z@example.com", phone="8999999999",
+            batch=batch, status=Student.Status.ACTIVE,
+        )
+        FaceProfile.objects.create(student=st, face_encoding=_unit(5).tolist(), is_verified=True)
+        faces = [_face(_unit(500), 220), _face(_unit(501), 80)]
+        with mock.patch.object(face_matcher.app, "get", return_value=faces), \
+             mock.patch.object(face_matcher.cv2, "imread", return_value=np.zeros((4, 4, 3))), \
+             self.assertLogs("attendance.timing", level="INFO") as logs:
+            resp = self.client.post(reverse("attendance:attendance"),
+                                    {"image": "data:image/png;base64,AAAA"})
+        line = logs.output[0]
+        self.assertEqual(resp.json()["message"], "Face not recognized.")
+        self.assertNotIn("best_match", resp.json()["timing"])   # never sent to the page
+        self.assertIn(f"build={BUILD_ID}", line)
+        self.assertIn("faces=2", line)
+        self.assertIn("best_match=", line)
+        self.assertIn(f"best_student_id={st.pk}", line)

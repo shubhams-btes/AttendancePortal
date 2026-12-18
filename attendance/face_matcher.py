@@ -110,6 +110,9 @@ class _NullTimer:
     def step(self, name):
         yield
 
+    def note(self, key, value):
+        pass
+
 
 def recognize_face(image_path, threshold=0.65, timer=None):
     """
@@ -146,6 +149,7 @@ def recognize_face(image_path, threshold=0.65, timer=None):
             "message": "No face detected."
         }
 
+    timer.note("faces", len(faces))
     face = _pick_face(faces)
 
     if face is None:
@@ -170,6 +174,11 @@ def recognize_face(image_path, threshold=0.65, timer=None):
         similarities = matrix @ (embedding / embedding_norm)
         best = int(np.argmax(similarities))
         best_similarity = float(similarities[best])
+
+    # Server log only: how close the nearest registered face was. Just under
+    # the threshold = lighting/threshold issue; far below = not registered.
+    timer.note("best_match", f"{best_similarity:.3f}")
+    timer.note("best_student_id", int(student_ids[best]))
 
     if best_similarity < threshold:
         return {"success": False, "retry": False, "message": "Face not recognized."}
